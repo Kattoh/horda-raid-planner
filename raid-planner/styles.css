@@ -414,3 +414,17 @@ code { background: var(--bg-2); border: 1px solid var(--border); border-radius: 
   .cal-raid.st-cancelada { background: var(--st-cancelada); }
   .cal-nav h2 { min-width: 0; }
 }
+
+/* ===== Mejoras: botín, DKP, ajustes, Discord ===== */
+#confirmText { white-space: pre-line; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; }
+.modal-actions .btn.discord, .btn-row .btn.discord { padding: 8px 14px; font-size: .92rem; }
+.steps { margin: 0 0 12px; padding-left: 22px; color: var(--muted); }
+.steps li { margin: 3px 0; }
+.steps b, .steps code { color: var(--text); }
+.nowrap { white-space: nowrap; }
+.loot-table td { vertical-align: middle; }
+.gi-wrap { max-height: 50vh; overflow-y: auto; }
+.gi-wrap select { max-width: 220px; }
+.gi-cost { width: 70px; text-align: right; }
+.gi-off td { opacity: .5; }
+#loot-user { width: auto; padding: 4px 8px; font-size: .85rem; }

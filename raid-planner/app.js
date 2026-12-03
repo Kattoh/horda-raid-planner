@@ -214,7 +214,23 @@
       c('u5', 'Anduin', 'Sacerdote', 'Sagrado', { is_main: true, professions: ['Sastrería', 'Encantamiento'] }),
       c('u6', 'Malfurion', 'Druida', 'Restauración', { is_main: true, professions: ['Herboristería', 'Alquimia'] }),
     ];
-    return { currentUserId: null, profiles, characters, ...demoRaidSeed(characters) };
+    const base = { currentUserId: null, profiles, characters, ...demoRaidSeed(characters) };
+    base.loot = demoLootSeed(base);
+    base.settings = { discord_webhook: null, dkp_enabled: 'true' };
+    return base;
+  }
+
+  // Botín de ejemplo en la raid completada
+  function demoLootSeed(d) {
+    const r3 = (d.raids || []).find((r) => r.id === 'r3');
+    const mainOf = (uid) => (d.characters || []).find((c) => c.user_id === uid && c.is_main);
+    const row = (uid, item_id, item_name, item_quality, cost) => {
+      const c = mainOf(uid);
+      return { id: newId(), raid_id: r3 ? 'r3' : null, user_id: uid, character_id: c ? c.id : null, winner: c ? c.name : '?',
+        item_id, item_name, item_quality, cost, offspec: false, awarded_at: r3 ? r3.starts_at : new Date().toISOString(),
+        source: 'manual', gargul_id: null, created_by: 'u1', created_at: new Date().toISOString() };
+    };
+    return [row('u1', 18814, 'Gargantilla del Señor del Fuego', 'EPIC', 15), row('u2', 16800, 'Botas de Arcanista', 'EPIC', 10)];
   }
 
   // Raids, inscripciones y un core de ejemplo (Fase 3)
@@ -264,6 +280,8 @@
     if (!Array.isArray(d.raids)) Object.assign(d, demoRaidSeed(d.characters)); // datos guardados antes de la Fase 3
     if (!Array.isArray(d.attendance)) Object.assign(d, demoAttendanceSeed()); // datos guardados antes de la Fase 5
     if (!Array.isArray(d.soft_reserves)) d.soft_reserves = []; // Fase 9
+    if (!Array.isArray(d.loot)) d.loot = demoLootSeed(d); // Mejoras: botín y DKP
+    if (!d.settings) d.settings = { discord_webhook: null, dkp_enabled: 'true' };
     const save =() => { try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (_) { /* sin almacenamiento */ } };
     const clone = (x) => JSON.parse(JSON.stringify(x));
     const sortChars = (a, b) => (b.is_main - a.is_main) || a.name.localeCompare(b.name);
@@ -274,8 +292,11 @@
       const pr = n('presente'), ta = n('tarde'), fa = n('falta'), ju = n('justificado');
       const adj = d.score_adjustments.filter((x) => x.user_id === p.id).reduce((s, x) => s + x.points, 0);
       const den = pr + ta + fa;
+      const won = d.loot.filter((x) => x.user_id === p.id);
+      const gastado = won.reduce((s, x) => s + (x.cost || 0), 0);
+      const score = pr * 10 + ta * 5 - fa * 10 + adj;
       return { user_id: p.id, display_name: p.display_name, role: p.role, presente: pr, tarde: ta, falta: fa, justificado: ju,
-        asistencia_pct: den ? Math.round((100 * (pr + ta)) / den) : null, score: pr * 10 + ta * 5 - fa * 10 + adj };
+        asistencia_pct: den ? Math.round((100 * (pr + ta)) / den) : null, score, gastado, dkp: score - gastado, items: won.length };
     });
     const demoIsLeader = () => {
       const me = d.profiles.find((x) => x.id === d.currentUserId);
@@ -399,6 +420,7 @@
       async deleteRaid(id) {
         if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
         d.raids = d.raids.filter((x) => x.id !== id);
+        d.loot.forEach((x) => { if (x.raid_id === id) x.raid_id = null; });
         d.signups = d.signups.filter((x) => x.raid_id !== id);
         d.soft_reserves = d.soft_reserves.filter((x) => x.raid_id !== id); save();
       },
@@ -441,6 +463,44 @@
         d.core_members = d.core_members.filter((x) => !(x.core_id === coreId && x.character_id === charId)); save();
       },
       async listStats() { return demoStats(); },
+      // ----- Ajustes del clan -----
+      async getSettings() {
+        const s = clone(d.settings);
+        if (!demoIsLeader()) delete s.discord_webhook; // igual que en Supabase: solo líderes lo ven
+        return s;
+      },
+      async saveSetting(key, value) {
+        const me = d.profiles.find((x) => x.id === d.currentUserId);
+        if (!me || me.role !== 'admin') throw new Error('No tienes permiso para hacer eso.');
+        d.settings[key] = value; save();
+      },
+      // ----- Botín -----
+      async listLoot({ raidId, userId } = {}) {
+        return clone(d.loot.filter((x) => (!raidId || x.raid_id === raidId) && (!userId || x.user_id === userId)))
+          .sort((a, b) => b.awarded_at.localeCompare(a.awarded_at));
+      },
+      async addLoot(rows) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        let n = 0;
+        rows.forEach((row) => {
+          if (row.gargul_id && d.loot.some((x) => x.gargul_id === row.gargul_id)) return;
+          d.loot.push({ cost: 0, offspec: false, source: 'manual', gargul_id: null, awarded_at: new Date().toISOString(), ...row,
+            id: newId(), created_by: d.currentUserId, created_at: new Date().toISOString() });
+          n++;
+        });
+        save();
+        return n;
+      },
+      async updateLoot(id, patch) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        const x = d.loot.find((y) => y.id === id);
+        if (!x) throw new Error('Ítem no encontrado');
+        Object.assign(x, patch); save();
+      },
+      async deleteLoot(id) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.loot = d.loot.filter((x) => x.id !== id); save();
+      },
       async listSignups(raidId) { return clone(d.signups.filter((s) => s.raid_id === raidId)); },
       async saveSignup(s) {
         const row = { comment: null, ...s, user_id: d.currentUserId, updated_at: new Date().toISOString() };
@@ -543,6 +603,42 @@
         must(await sb.from('core_members').delete().eq('core_id', coreId).eq('character_id', charId));
       },
       async listStats() { return must(await sb.from('player_stats').select('*')); },
+      // ----- Ajustes del clan -----
+      async getSettings() {
+        const { data, error } = await sb.from('clan_settings').select('key,value');
+        if (error) { console.warn('Ajustes del clan no disponibles:', error.message); return {}; } // falta la migración
+        return Object.fromEntries(data.map((x) => [x.key, x.value]));
+      },
+      async saveSetting(key, value) {
+        must(await sb.from('clan_settings').upsert(
+          { key, value, is_public: key !== 'discord_webhook', updated_at: new Date().toISOString() }, { onConflict: 'key' }));
+      },
+      // ----- Botín -----
+      async listLoot({ raidId, userId } = {}) {
+        let q = sb.from('loot').select('*').order('awarded_at', { ascending: false });
+        if (raidId) q = q.eq('raid_id', raidId);
+        if (userId) q = q.eq('user_id', userId);
+        const { data, error } = await q;
+        if (error) { console.warn('Botín no disponible:', error.message); return []; }
+        return data;
+      },
+      async addLoot(rows) {
+        const plain = rows.filter((r) => !r.gargul_id), fromGargul = rows.filter((r) => r.gargul_id);
+        let n = 0;
+        if (plain.length) n += must(await sb.from('loot').insert(plain).select('id')).length;
+        if (fromGargul.length) {
+          n += must(await sb.from('loot').upsert(fromGargul, { onConflict: 'gargul_id', ignoreDuplicates: true }).select('id')).length;
+        }
+        return n;
+      },
+      async updateLoot(id, patch) {
+        const rows = must(await sb.from('loot').update(patch).eq('id', id).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async deleteLoot(id) {
+        const rows = must(await sb.from('loot').delete().eq('id', id).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
       // ----- Asistencia y puntaje -----
       async listAttendance(raidId) { return must(await sb.from('attendance').select('*').eq('raid_id', raidId)); },
       // ----- Reservas suaves -----
@@ -609,7 +705,9 @@
   // =================================================================
   //  ESTADO Y ARRANQUE
   // =================================================================
-  const S = { uid: null, me: null };
+  const S = { uid: null, me: null, settings: {} };
+  const dkpOn = () => S.settings.dkp_enabled === 'true';
+  const loadSettings = async () => { S.settings = (await api.getSettings().catch(() => null)) || {}; };
 
   async function boot() {
     document.title = (CFG.CLAN_NAME || 'Clan') + ' · Raid Planner';
@@ -635,6 +733,7 @@
       return;
     }
 
+    await loadSettings();
     renderShell();
     if (!location.hash || location.hash === '#' || location.hash === '#/') location.hash = '#/inicio';
     else route();
@@ -654,6 +753,7 @@
     api.onChange(debounce(async () => {
       if (!S.uid) return;
       S.me = (await api.getProfile(S.uid).catch(() => null)) || S.me;
+      await loadSettings();
       renderUserBox();
       if (typing()) { pendingRefresh = true; return; }
       route();
@@ -716,7 +816,10 @@
     $('#userBox').innerHTML = `
       <a href="#/perfil" class="player-cell">${avatarHtml(S.me)}<span class="name">${esc(S.me.display_name)}</span></a>
       ${roleBadge(S.me.role)}
+      <button class="btn small" data-action="install" id="installBtn" ${installReady() ? '' : 'hidden'}>📱 Instalar app</button>
       <button class="btn small" data-action="logout">Salir</button>`;
+    const adm = $('#nav a[data-route="ajustes"]');
+    if (adm) adm.hidden = S.me.role !== 'admin';
   }
 
   function setActiveNav(name) {
@@ -744,6 +847,8 @@
         case 'raid':       return await viewRaid(parts[1]);
         case 'cores':      return await viewCores();
         case 'core':       return await viewCore(parts[1]);
+        case 'botin':      return await viewLoot();
+        case 'ajustes':    return await viewSettings();
         default:           location.hash = '#/inicio';
       }
     } catch (e) {
@@ -835,9 +940,9 @@
 
   // ---------- Detalle de raid ----------
   async function viewRaid(id) {
-    const [r, profiles, chars, signups, cores, attendance, reserves] = await Promise.all([
+    const [r, profiles, chars, signups, cores, attendance, reserves, loot] = await Promise.all([
       api.getRaid(id), api.listProfiles(), api.listCharacters(), api.listSignups(id), api.listCores(), api.listAttendance(id),
-      api.listSoftReserves(id)]);
+      api.listSoftReserves(id), api.listLoot({ raidId: id })]);
     if (!r) {
       $('#view').innerHTML = `<div class="panel"><h2>Raid no encontrada</h2><a href="#/calendario">Volver al calendario</a></div>`;
       return;
@@ -956,6 +1061,7 @@
       </div>
 
       ${softResHtml(r, { reserves, leader, signups, myChars, pById, cById, mainByUser })}
+      ${raidLootHtml(r, { loot, leader, cById, pById })}
       ${leader ? waRaidPanel(r, { signups, members, attendance, core, pById, cById, mainByUser }) : ''}
       ${attendanceHtml(r, { leader, signups, members, attendance, profiles, pById, cById, mainByUser })}`;
   }
@@ -964,13 +1070,13 @@
     Object.assign(waTexts, waRaidTexts(r, ctx));
     const btn = (k, label, extra = '') => `<button class="btn wa-btn" data-action="wa" data-kind="${k}" ${extra}>${label}</button>`;
     return `<div class="panel">
-      <div class="panel-head"><h2>📲 Avisar por WhatsApp</h2></div>
+      <div class="panel-head"><h2>📲 Avisar al clan</h2>${discordOn() ? '<span class="badge">WhatsApp · Discord</span>' : ''}</div>
       <div class="btn-row">
         ${btn('anuncio', '📢 Anuncio')}
         ${r.status === 'programada' ? btn('recordatorio', '⏰ Recordatorio') : ''}
         ${ctx.attendance.length ? btn('asistencia', '✅ Asistencia') : ''}
       </div>
-      <p class="muted small" style="margin:8px 0 0">Abre WhatsApp con el mensaje ya escrito; tú eliges el grupo y lo envías.${ctx.attendance.length ? '' : ' El mensaje de asistencia aparece cuando la marques.'}</p>
+      <p class="muted small" style="margin:8px 0 0">${discordOn() ? 'Revisa el mensaje y envíalo por WhatsApp (tú eliges el grupo) o directo al canal de Discord.' : 'Abre WhatsApp con el mensaje ya escrito; tú eliges el grupo y lo envías.'}${ctx.attendance.length ? '' : ' El mensaje de asistencia aparece cuando la marques.'}</p>
     </div>`;
   }
 
@@ -1067,13 +1173,20 @@
     const waUrl = (t) => 'https://wa.me/?text=' + encodeURIComponent(t);
     openModal(`
       <h2>📲 ${WA_TITLES[kind] || 'WhatsApp'}</h2>
-      <p class="muted small" style="margin-top:0">Revisa el mensaje (puedes editarlo). Al abrir WhatsApp, elige el grupo del clan y envíalo.</p>
+      <p class="muted small" style="margin-top:0">Revisa el mensaje (puedes editarlo). ${discordOn() ? 'Envíalo al canal de Discord o abre WhatsApp y elige el grupo del clan.' : 'Al abrir WhatsApp, elige el grupo del clan y envíalo.'}</p>
       <textarea id="wa-text" rows="9" class="wa-text">${esc(text)}</textarea>
       <div class="modal-actions">
         <button type="button" class="btn" data-action="close-modal">Cerrar</button>
         <button type="button" class="btn" id="wa-copy">📋 Copiar</button>
+        ${discordOn() ? '<button type="button" class="btn discord" id="wa-discord">💬 Enviar a Discord</button>' : ''}
         <a class="btn wa-btn" id="wa-open" href="${esc(waUrl(text))}" target="_blank" rel="noopener">📲 Abrir WhatsApp</a>
       </div>`, async () => false);
+    const dBtn = $('#wa-discord');
+    if (dBtn) dBtn.addEventListener('click', async () => {
+      dBtn.disabled = true;
+      try { await sendDiscord($('#wa-text').value); toast('Aviso enviado a Discord', 'ok'); closeModal(); }
+      catch (e) { $('#formError').textContent = errMsg(e); } finally { dBtn.disabled = false; }
+    });
     const ta = $('#wa-text'), open = $('#wa-open');
     ta.addEventListener('input', () => { open.href = waUrl(ta.value); });
     open.addEventListener('click', () => setTimeout(closeModal, 300));
@@ -1225,6 +1338,448 @@
       try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); }
       toast('Copiado. Pégalo en Gargul.', 'ok');
     }));
+  }
+
+  // =================================================================
+  //  AVISOS A DISCORD (webhook de un canal; lo configura el admin)
+  // =================================================================
+  const discordOn = () => !!S.settings.discord_webhook;
+  const WEBHOOK_RE = /^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/;
+  // WhatsApp usa *negrita*; Discord usa **negrita**
+  const toDiscord = (text) => String(text).replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1**$2**');
+  // Discord muestra <t:…> en la hora local de cada jugador
+  const discordTime = (iso) => { const t = Math.floor(new Date(iso).getTime() / 1000); return `<t:${t}:F> (<t:${t}:R>)`; };
+
+  async function sendDiscord(text, webhook = S.settings.discord_webhook) {
+    if (!webhook) throw new Error('Falta configurar el webhook de Discord (menú ⚙️ Ajustes).');
+    const payload = { content: toDiscord(text).slice(0, 2000), username: (CFG.CLAN_NAME || 'Raid Planner') + ' · Raids',
+      allowed_mentions: { parse: [] } };
+    let res;
+    try {
+      res = await fetch(webhook + '?wait=true', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    } catch (_) {
+      // Si el navegador no deja leer la respuesta, se envía igual como formulario (sin confirmación)
+      const fd = new FormData();
+      fd.append('payload_json', JSON.stringify(payload));
+      await fetch(webhook, { method: 'POST', mode: 'no-cors', body: fd });
+      return;
+    }
+    if (!res.ok) {
+      throw new Error(res.status === 401 || res.status === 404 ? 'Ese webhook de Discord no existe o fue borrado. Revísalo en ⚙️ Ajustes.'
+        : res.status === 429 ? 'Discord pide esperar un momento antes de enviar otro aviso.' : `Discord respondió con un error (${res.status}).`);
+    }
+  }
+
+  // Pregunta y envía (para después de crear o cancelar una raid)
+  async function offerDiscord(title, text) {
+    if (!discordOn()) return;
+    // En la vista previa, la hora de Discord se muestra como fecha normal
+    const preview = text.replace(/<t:(\d+):F> \(<t:\d+:R>\)/g, (_, t) => {
+      const d = new Date(t * 1000);
+      return `${fmtLongDate(d)} a las ${hm(d)} (en Discord cada uno la ve en su hora)`;
+    });
+    if (!(await askConfirm('Se publicará este aviso en el canal de Discord del clan:\n\n' + preview, { title, ok: 'Enviar a Discord' }))) return;
+    try { await sendDiscord(text); toast('Aviso enviado a Discord', 'ok'); } catch (e) { toast(errMsg(e), 'error'); }
+  }
+
+  function discordNewRaidText(r, id, times) {
+    return [
+      `📢 Nueva raid: *${r.title}*${r.instance && r.instance !== r.title ? ' – ' + r.instance : ''}`,
+      `🗓️ ${discordTime(r.starts_at)}`,
+      times > 1 ? `🔁 Se repite ${times - 1} ${times > 2 ? 'semanas' : 'semana'} más, mismo día y hora.` : null,
+      r.notes ? `📝 ${r.notes}` : null,
+      `Inscríbete aquí: ${SITE_URL()}#/raid/${id}`,
+    ].filter(Boolean).join('\n');
+  }
+
+  // =================================================================
+  //  BOTÍN ENTREGADO (+ DKP)
+  // =================================================================
+  const lootItemLink = (x) => `<a class="item-link" href="${wowheadUrl(x.item_id)}" target="_blank" rel="noopener"
+    style="color:${QUALITY_COLOR[x.item_quality] || 'var(--gold-2)'}">[${esc(x.item_name)}]</a>`;
+
+  function lootWinnerHtml(x, cById, pById) {
+    const c = cById[x.character_id];
+    const p = pById[x.user_id];
+    if (c) return `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>${p ? ` <a class="muted small" href="#/perfil/${esc(p.id)}">${esc(p.display_name)}</a>` : ''}`;
+    if (p) return `<a href="#/perfil/${esc(p.id)}">${esc(x.winner)}</a>`;
+    return `${esc(x.winner)} <span class="muted small" title="No coincide con ningún personaje del Raid Planner">(sin perfil)</span>`;
+  }
+
+  function lootTableHtml(rows, { cById, pById, raidsById = null, leader }) {
+    const dkp = dkpOn();
+    return `<div class="table-wrap"><table class="loot-table">
+      <thead><tr><th>Fecha</th><th>Ítem</th><th>Ganador</th>${raidsById ? '<th>Raid</th>' : ''}${dkp ? '<th class="num">DKP</th>' : ''}${leader ? '<th></th>' : ''}</tr></thead>
+      <tbody>${rows.map((x) => {
+        const r = raidsById && x.raid_id ? raidsById[x.raid_id] : null;
+        return `<tr>
+          <td class="muted">${esc(new Date(x.awarded_at).toLocaleDateString('es-CL'))}</td>
+          <td class="wrap">${lootItemLink(x)}${x.offspec ? ' <span class="badge" title="Segunda especialización">OS</span>' : ''}</td>
+          <td class="wrap">${lootWinnerHtml(x, cById, pById)}</td>
+          ${raidsById ? `<td class="wrap">${r ? `<a href="#/raid/${esc(r.id)}">${esc(r.title)}</a>` : '<span class="muted">—</span>'}</td>` : ''}
+          ${dkp ? `<td class="num">${x.cost ? `<b class="neg">−${esc(x.cost)}</b>` : '<span class="muted">0</span>'}</td>` : ''}
+          ${leader ? `<td class="nowrap"><button class="btn small" data-action="loot-edit" data-id="${esc(x.id)}" title="Editar">✏️</button>
+            <button class="btn small danger" data-action="loot-del" data-id="${esc(x.id)}" title="Borrar">✕</button></td>` : ''}
+        </tr>`; }).join('')}</tbody></table></div>`;
+  }
+
+  // Panel en la página de la raid
+  function raidLootHtml(r, { loot, leader, cById, pById }) {
+    if (!loot.length && !leader) return '';
+    const spent = loot.reduce((s, x) => s + (x.cost || 0), 0);
+    return `<div class="panel" id="botin">
+      <div class="panel-head"><h2>💰 Botín entregado (${loot.length})</h2>
+        ${leader ? `<div class="btn-row">
+          <button class="btn small" data-action="loot-add" data-raid="${esc(r.id)}">➕ Agregar ítem</button>
+          <button class="btn small primary" data-action="loot-import" data-raid="${esc(r.id)}">📥 Importar de Gargul</button></div>` : ''}</div>
+      ${loot.length ? lootTableHtml(loot, { cById, pById, leader }) + (dkpOn() && spent ? `<p class="muted small" style="margin:8px 0 0">Total gastado en esta raid: ${spent} DKP.</p>` : '')
+        : '<p class="muted">Todavía no hay botín registrado. Al terminar, el loot master exporta desde Gargul con <code>/gl export</code> y lo importa aquí.</p>'}
+    </div>`;
+  }
+
+  // Página "Botín": historial completo y tabla de DKP
+  const lootFilter = { user: '' };
+  async function viewLoot() {
+    const [loot, profiles, chars, raids, stats] = await Promise.all([api.listLoot(), api.listProfiles(), api.listCharacters(),
+      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z'), dkpOn() ? api.listStats() : Promise.resolve([])]);
+    const cById = byId(chars), pById = byId(profiles), raidsById = byId(raids);
+    const mainOf = {}; chars.forEach((c) => { if (c.is_main) mainOf[c.user_id] = c; });
+    const leader = isLeader();
+    const winners = [...new Set(loot.map((x) => x.user_id).filter(Boolean))].filter((u) => pById[u])
+      .sort((a, b) => pById[a].display_name.localeCompare(pById[b].display_name));
+    if (lootFilter.user && !winners.includes(lootFilter.user)) lootFilter.user = '';
+    const shown = lootFilter.user ? loot.filter((x) => x.user_id === lootFilter.user) : loot;
+
+    const dkpTable = () => {
+      const rows = stats.filter((s) => pById[s.user_id]).sort((a, b) => (b.dkp || 0) - (a.dkp || 0));
+      return `<div class="panel">
+        <div class="panel-head"><h2>🪙 DKP del clan</h2>
+          <button class="btn small" data-action="csv-dkp">⬇️ DKP (CSV)</button></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th><th>Jugador</th><th>Personaje</th><th class="num">Ganado</th><th class="num">Gastado</th><th class="num">DKP</th><th class="num">Ítems</th></tr></thead>
+          <tbody>${rows.map((s, i) => { const m = mainOf[s.user_id]; return `<tr>
+            <td class="muted">${i + 1}</td>
+            <td><a class="player-cell" href="#/perfil/${esc(s.user_id)}">${avatarHtml(pById[s.user_id])}<span>${esc(pById[s.user_id].display_name)}</span></a></td>
+            <td>${m ? `<span class="cls" style="--cls:${classColor(m.class)}">${esc(m.name)}</span>` : '<span class="muted">—</span>'}</td>
+            <td class="num">${esc(s.score ?? 0)}</td>
+            <td class="num">${s.gastado ? `−${esc(s.gastado)}` : '<span class="muted">0</span>'}</td>
+            <td class="num"><b class="${(s.dkp || 0) < 0 ? 'neg' : 'gold'}">${esc(s.dkp ?? 0)}</b></td>
+            <td class="num">${esc(s.items ?? 0)}</td></tr>`; }).join('')}</tbody>
+        </table></div>
+        <p class="muted small" style="margin:8px 0 0">Ganado = puntaje de asistencia + ajustes del líder. Gastado = costo de los ítems recibidos. DKP = ganado − gastado.</p>
+      </div>`;
+    };
+
+    $('#view').innerHTML = `
+      ${dkpOn() ? dkpTable() : ''}
+      <div class="panel">
+        <div class="panel-head"><h2>💰 Botín entregado (${shown.length})</h2>
+          <div class="btn-row">
+            ${winners.length ? `<select id="loot-user" aria-label="Filtrar por jugador"><option value="">Todos los jugadores</option>
+              ${winners.map((u) => `<option value="${esc(u)}" ${u === lootFilter.user ? 'selected' : ''}>${esc(pById[u].display_name)}</option>`).join('')}</select>` : ''}
+            ${loot.length ? '<button class="btn small" data-action="csv-loot">⬇️ CSV</button>' : ''}
+            ${leader ? '<button class="btn small primary" data-action="loot-add">➕ Agregar ítem</button>' : ''}
+          </div></div>
+        ${shown.length ? lootTableHtml(shown, { cById, pById, raidsById, leader })
+          : `<div class="empty">Todavía no hay botín registrado.${leader ? '<br>Ábrelo desde una raid para importarlo de Gargul, o agrégalo a mano.' : ''}</div>`}
+      </div>`;
+    const sel = $('#loot-user');
+    if (sel) sel.addEventListener('change', () => { lootFilter.user = sel.value; viewLoot(); });
+  }
+
+  // Formulario: agregar o editar un ítem entregado
+  async function openLootForm({ raidId = null, id = null } = {}) {
+    const from = new Date(); from.setDate(from.getDate() - 180);
+    const to = new Date(); to.setDate(to.getDate() + 60);
+    const [chars, profiles, raids, all] = await Promise.all([api.listCharacters(), api.listProfiles(),
+      api.listRaids(from.toISOString(), to.toISOString()), id ? api.listLoot() : Promise.resolve([])]);
+    const x = id ? all.find((l) => l.id === id) : null;
+    if (id && !x) return toast('Ítem no encontrado', 'error');
+    const pById = byId(profiles);
+    const rid = x ? x.raid_id : raidId;
+    const raid = raids.find((r) => r.id === rid) || (rid ? await api.getRaid(rid) : null);
+    if (raid && !raids.some((r) => r.id === raid.id)) raids.push(raid);
+    raids.sort((a, b) => b.starts_at.localeCompare(a.starts_at));
+    const sortedChars = [...chars].sort((a, b) => a.name.localeCompare(b.name));
+    const dateVal = x ? ymd(new Date(x.awarded_at)) : raid ? ymd(new Date(raid.starts_at)) : ymd(new Date());
+
+    openModal(`
+      <h2>${x ? '✏️ Editar ítem entregado' : '➕ Agregar ítem entregado'}</h2>
+      <div class="form-grid">
+        ${x ? `<div class="field full"><label>Ítem</label><div>${lootItemLink(x)}</div></div>` : `
+        <div class="field full"><label for="l-item">Ítem</label>
+          <input id="l-item" name="item" required autocomplete="off" placeholder="Pega el link de Wowhead o escribe el ID del ítem"></div>
+        <div class="field full" id="l-name-wrap" hidden><label for="l-name">Nombre del ítem</label>
+          <input id="l-name" name="item_name" maxlength="80" autocomplete="off"></div>`}
+        <div class="field full"><label for="l-char">Ganador</label>
+          <select id="l-char" name="character_id" required><option value="">Elige el personaje</option>
+            ${sortedChars.map((c) => `<option value="${esc(c.id)}" ${x && x.character_id === c.id ? 'selected' : ''}>${esc(fullName(c))} · ${esc(c.class)} (${esc((pById[c.user_id] || {}).display_name || '?')})</option>`).join('')}
+          </select>
+          ${x && !x.character_id ? `<span class="muted small">En el juego salió como “${esc(x.winner)}”.</span>` : ''}</div>
+        <div class="field"><label for="l-raid">Raid</label>
+          <select id="l-raid" name="raid_id"><option value="">Sin raid</option>
+            ${raids.map((r) => `<option value="${esc(r.id)}" ${r.id === rid ? 'selected' : ''}>${esc(new Date(r.starts_at).toLocaleDateString('es-CL'))} · ${esc(r.title)}</option>`).join('')}
+          </select></div>
+        <div class="field"><label for="l-date">Fecha</label>
+          <input id="l-date" name="date" type="date" required value="${dateVal}"></div>
+        ${dkpOn() ? `<div class="field"><label for="l-cost">Costo en DKP</label>
+          <input id="l-cost" name="cost" type="number" min="0" max="9999" value="${esc(x ? x.cost : 0)}"></div>` : ''}
+        <div class="field"><label>&nbsp;</label>
+          <label class="req-check"><input type="checkbox" name="offspec" ${x && x.offspec ? 'checked' : ''}> Segunda especialización (OS)</label></div>
+      </div>
+      <p class="muted small" id="l-msg"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">${x ? 'Guardar' : 'Agregar'}</button>
+      </div>`,
+    async (fd) => {
+      const c = chars.find((ch) => ch.id === fd.get('character_id'));
+      if (!c) { $('#formError').textContent = 'Elige quién se llevó el ítem.'; return false; }
+      const raidSel = raids.find((r) => r.id === fd.get('raid_id')) || null;
+      const date = fd.get('date');
+      // Si la fecha es la de la raid, se usa su hora de inicio
+      const awarded = raidSel && ymd(new Date(raidSel.starts_at)) === date ? raidSel.starts_at : new Date(`${date}T12:00`).toISOString();
+      const row = { raid_id: raidSel ? raidSel.id : null, user_id: c.user_id, character_id: c.id, winner: fullName(c),
+        cost: Math.max(0, parseInt(fd.get('cost') || '0', 10) || 0), offspec: fd.get('offspec') === 'on', awarded_at: awarded };
+      if (!dkpOn()) delete row.cost;
+      if (x) {
+        await api.updateLoot(x.id, row);
+        toast('Ítem actualizado', 'ok');
+      } else {
+        const parsed = parseItemInput(fd.get('item'));
+        if (!parsed) { $('#formError').textContent = 'No reconozco el ítem. Pega un link de Wowhead (con “item=”) o escribe su número.'; return false; }
+        let name = String(fd.get('item_name') || '').trim(), quality = null;
+        if (!name) {
+          $('#l-msg').textContent = 'Buscando el ítem…';
+          try { const it = await api.lookupItem(parsed.id); name = it.name; quality = it.quality; } catch (_) { name = parsed.slugName || ''; }
+          $('#l-msg').textContent = '';
+        }
+        if (!name) {
+          $('#l-name-wrap').hidden = false; $('#l-name').focus();
+          $('#formError').textContent = `No encontré el nombre del ítem ${parsed.id}. Escríbelo y presiona “Agregar” otra vez.`;
+          return false;
+        }
+        await api.addLoot([{ ...row, item_id: parsed.id, item_name: name, item_quality: quality, source: 'manual' }]);
+        toast(`Registrado: ${name} → ${c.name}`, 'ok');
+      }
+      route();
+    });
+  }
+
+  // ---------- Importar desde Gargul (/gl export) ----------
+  // Formatos de Gargul: TMB (por defecto) "dateTime,character,itemID,offspec,id",
+  // personalizado "@ID;@DATE @TIME;@WINNER" y DFT "fecha;[id];nombre".
+  function parseGargulExport(text) {
+    const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const toDate = (s) => {
+      let m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?$/);
+      if (m) return { date: `${m[1]}-${m[2]}-${m[3]}`, time: m[4] ? `${pad(+m[4])}:${m[5]}` : null };
+      m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (m) {
+        let day = +m[1], mon = +m[2];
+        if (mon > 12) { mon = +m[1]; day = +m[2]; } // formato de EE.UU. (mes/día)
+        return { date: `${m[3]}-${pad(mon)}-${pad(day)}`, time: null };
+      }
+      return null;
+    };
+    const out = [];
+    let tmb = false;
+    lines.forEach((line) => {
+      if (/^datetime\s*,\s*character/i.test(line)) { tmb = true; return; }
+      const t = line.split(/[;,\t]/).map((x) => x.trim().replace(/^"|"$/g, ''));
+      let row = null;
+      if (tmb && t.length >= 3 && toDate(t[0]) && /^\d+$/.test(t[2])) {
+        const dt = toDate(t[0]);
+        row = { ...dt, winner: t[1], itemId: +t[2], offspec: t[3] === '1', key: t[4] || '' };
+      } else {
+        const idTok = t.find((x) => /^\[?\d{2,7}\]?$/.test(x));
+        const dtTok = t.find((x) => toDate(x));
+        const name = [...t].reverse().find((x) => x !== idTok && x !== dtTok && /[A-Za-zÀ-ÿ_]/.test(x) && !toDate(x));
+        if (idTok && name) row = { ...(dtTok ? toDate(dtTok) : { date: null, time: null }), winner: name, itemId: +idTok.replace(/\D/g, ''), offspec: false, key: '' };
+      }
+      if (!row) return;
+      row.de = /^_?disenchant/i.test(row.winner);
+      row.gargulId = 'g:' + (row.key || `${row.date || ''}|${row.time || ''}|${row.itemId}|${norm(row.winner)}`);
+      out.push(row);
+    });
+    return out;
+  }
+
+  // Empareja el nombre del juego ("Nombre Apellido", "Nombre" o "Nombre-Reino") con un personaje
+  function matchCharByName(name, chars) {
+    let n = String(name || '').trim();
+    if (!/\s/.test(n)) n = n.replace(/-[^-]+$/, '');
+    n = norm(n);
+    const full = chars.filter((c) => norm(fullName(c)) === n);
+    if (full.length === 1) return full[0];
+    const first = chars.filter((c) => norm(c.name) === n || norm(c.name) === n.split(' ')[0]);
+    return first.length === 1 ? first[0] : null;
+  }
+
+  async function openGargulImport(raidId) {
+    const [raid, chars, profiles, existing] = await Promise.all([api.getRaid(raidId), api.listCharacters(), api.listProfiles(), api.listLoot()]);
+    if (!raid) return toast('Raid no encontrada', 'error');
+    const pById = byId(profiles);
+    const known = new Set(existing.map((x) => x.gargul_id).filter(Boolean));
+    const raidDay = new Date(raid.starts_at);
+    const near = (date) => {
+      if (!date) return true;
+      const diff = Math.abs(new Date(`${date}T12:00`) - new Date(raidDay.getFullYear(), raidDay.getMonth(), raidDay.getDate(), 12));
+      return diff <= 86400000 * 1.01; // el mismo día o el siguiente (raids que pasan la medianoche)
+    };
+
+    const step1 = (prev = '') => openModal(`
+      <h2>📥 Importar botín de Gargul</h2>
+      <ol class="steps small">
+        <li>En el juego escribe <code>/gl export</code>.</li>
+        <li>Deja el formato <b>TMB</b> (viene por defecto) y elige la fecha de la raid.</li>
+        <li>Copia todo el texto (<b>Ctrl+A</b> y <b>Ctrl+C</b>) y pégalo aquí.</li>
+      </ol>
+      <textarea id="gi-text" name="text" rows="8" class="gx-text" placeholder="dateTime,character,itemID,offspec,id&#10;${ymd(raidDay)},Nombre Apellido,18814,0,…">${esc(prev)}</textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">Revisar</button>
+      </div>`,
+    async (fd) => {
+      const text = String(fd.get('text') || '');
+      const rows = parseGargulExport(text);
+      if (!rows.length) { $('#formError').textContent = 'No encontré ítems en ese texto. ¿Copiaste todo lo que muestra /gl export?'; return false; }
+      step2(rows, text);
+      return false;
+    });
+
+    const step2 = (rows, text) => {
+      rows.forEach((r) => { r.char = r.de ? null : matchCharByName(r.winner, chars); r.dup = known.has(r.gargulId); });
+      const okDefault = (r) => !r.dup && !r.de && near(r.date);
+      const charOpts = (sel) => `<option value="">— sin perfil —</option>` + [...chars].sort((a, b) => a.name.localeCompare(b.name))
+        .map((c) => `<option value="${esc(c.id)}" ${sel && sel.id === c.id ? 'selected' : ''}>${esc(fullName(c))} (${esc((pById[c.user_id] || {}).display_name || '?')})</option>`).join('');
+      const unmatched = rows.filter((r) => !r.char && !r.de && !r.dup).length;
+      openModal(`
+        <h2>📥 Revisa el botín</h2>
+        <p class="muted small" style="margin-top:0">${esc(raid.title)} · ${esc(fmtLongDate(raidDay))}. Marca lo que quieres importar${dkpOn() ? ' y su costo en DKP' : ''}.
+          ${unmatched ? `<br>⚠️ ${unmatched} ganador${unmatched > 1 ? 'es' : ''} no coincide${unmatched > 1 ? 'n' : ''} con ningún personaje: elígelo en la lista o déjalo “sin perfil”.` : ''}</p>
+        <div class="table-wrap gi-wrap"><table class="loot-table">
+          <thead><tr><th></th><th>Fecha</th><th>Ítem</th><th>En el juego</th><th>Personaje</th>${dkpOn() ? '<th class="num">DKP</th>' : ''}</tr></thead>
+          <tbody>${rows.map((r, i) => `<tr class="${okDefault(r) ? '' : 'gi-off'}">
+            <td><input type="checkbox" name="pick" value="${i}" ${okDefault(r) ? 'checked' : ''} ${r.dup ? 'disabled' : ''} aria-label="Importar fila ${i + 1}"></td>
+            <td class="muted nowrap">${esc(r.date || '—')}</td>
+            <td><a href="${wowheadUrl(r.itemId)}" target="_blank" rel="noopener">#${r.itemId}</a>${r.offspec ? ' <span class="badge">OS</span>' : ''}</td>
+            <td class="wrap">${esc(r.winner)}${r.dup ? ' <span class="badge">ya importado</span>' : r.de ? ' <span class="badge">desencantado</span>' : !near(r.date) ? ' <span class="badge">otra fecha</span>' : ''}</td>
+            <td>${r.de ? '<span class="muted">—</span>' : `<select name="char-${i}" aria-label="Personaje de la fila ${i + 1}">${charOpts(r.char)}</select>`}</td>
+            ${dkpOn() ? `<td class="num"><input type="number" name="cost-${i}" min="0" max="9999" value="0" class="gi-cost" aria-label="Costo DKP de la fila ${i + 1}"></td>` : ''}
+          </tr>`).join('')}</tbody></table></div>
+        <p class="muted small" id="gi-msg"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="gi-back">‹ Volver</button>
+          <button type="submit" class="btn primary">Importar</button>
+        </div>`,
+      async (fd) => {
+        const picks = fd.getAll('pick').map(Number);
+        if (!picks.length) { $('#formError').textContent = 'No marcaste ningún ítem.'; return false; }
+        const ids = [...new Set(picks.map((i) => rows[i].itemId))];
+        const info = {};
+        let done = 0;
+        const msg = $('#gi-msg');
+        // Nombres de los ítems desde Blizzard (de a 4 a la vez)
+        const queue = [...ids];
+        await Promise.all([0, 1, 2, 3].map(async () => {
+          while (queue.length) {
+            const itemId = queue.shift();
+            try { info[itemId] = await api.lookupItem(itemId); } catch (_) { info[itemId] = { name: `Ítem ${itemId}`, quality: null }; }
+            msg.textContent = `Buscando nombres de ítems… ${++done}/${ids.length}`;
+          }
+        }));
+        const toInsert = picks.map((i) => {
+          const r = rows[i];
+          const c = chars.find((ch) => ch.id === fd.get('char-' + i)) || null;
+          const awarded = r.date && r.time ? new Date(`${r.date}T${r.time}`) : r.date && r.date !== ymd(raidDay) ? new Date(`${r.date}T12:00`) : new Date(raid.starts_at);
+          const row = { raid_id: raid.id, user_id: c ? c.user_id : null, character_id: c ? c.id : null, winner: c ? fullName(c) : r.winner,
+            item_id: r.itemId, item_name: info[r.itemId].name, item_quality: info[r.itemId].quality || null, offspec: r.offspec,
+            awarded_at: awarded.toISOString(), source: 'gargul', gargul_id: r.gargulId };
+          if (dkpOn()) row.cost = Math.max(0, parseInt(fd.get('cost-' + i) || '0', 10) || 0);
+          return row;
+        });
+        msg.textContent = 'Guardando…';
+        const n = await api.addLoot(toInsert);
+        toast(n === toInsert.length ? `Se importaron ${n} ítems` : `Se importaron ${n} ítems (${toInsert.length - n} ya estaban)`, 'ok');
+        route();
+      });
+      $('#gi-back').addEventListener('click', () => step1(text));
+      modalForm.querySelectorAll('input[name=pick]').forEach((cb) => cb.addEventListener('change', () => cb.closest('tr').classList.toggle('gi-off', !cb.checked)));
+    };
+    step1();
+  }
+
+  // =================================================================
+  //  AJUSTES DEL CLAN (solo admin): Discord y DKP
+  // =================================================================
+  async function viewSettings() {
+    if (!S.me || S.me.role !== 'admin') { location.hash = '#/inicio'; return; }
+    await loadSettings();
+    const wh = S.settings.discord_webhook || '';
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>💬 Avisos a Discord</h2>
+          ${wh ? '<span class="badge st-completada">✓ Conectado</span>' : '<span class="badge">Sin configurar</span>'}</div>
+        <p class="muted" style="margin-top:0">Los líderes podrán publicar en un canal de Discord los anuncios de raids, recordatorios, asistencia y cores, con un clic. No necesita bot ni pagar nada.</p>
+        <ol class="steps small">
+          <li>En Discord, pasa el mouse sobre el canal de anuncios y presiona ⚙️ <b>Editar canal</b>.</li>
+          <li>Ve a <b>Integraciones</b> → <b>Webhooks</b> → <b>Nuevo webhook</b>. Ponle de nombre “Raid Planner”.</li>
+          <li>Presiona <b>Copiar URL del webhook</b>, pégala aquí abajo y presiona <b>Guardar</b>.</li>
+        </ol>
+        <div class="field"><label for="set-wh">URL del webhook</label>
+          <input id="set-wh" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" value="${esc(wh)}"></div>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn primary" data-action="set-webhook">Guardar</button>
+          ${wh ? `<button class="btn" data-action="test-webhook">📣 Enviar mensaje de prueba</button>
+            <button class="btn danger" data-action="del-webhook">Quitar</button>` : ''}
+        </div>
+        <p class="muted small" style="margin:10px 0 0">🔒 Solo los líderes y el admin pueden ver esta URL. Si se filtra, bórrala en Discord y crea otra.</p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>🪙 Sistema DKP</h2>
+          ${dkpOn() ? '<span class="badge st-completada">✓ Activado</span>' : '<span class="badge">Desactivado</span>'}</div>
+        <p class="muted" style="margin-top:0">Con DKP, cada ítem entregado tiene un costo. Los jugadores <b>ganan</b> DKP con su puntaje de asistencia (y los ajustes del líder) y los <b>gastan</b> al recibir botín.
+          Se ve en la página <a href="#/botin">Botín</a>, en el ranking de Jugadores y en cada perfil.</p>
+        <p class="muted small">Las reservas suaves siguen funcionando igual; puedes usar las dos cosas o solo una.</p>
+        <button class="btn ${dkpOn() ? '' : 'primary'}" data-action="toggle-dkp">${dkpOn() ? 'Desactivar DKP' : 'Activar DKP'}</button>
+      </div>`;
+  }
+
+  // =================================================================
+  //  INSTALAR COMO APP (PWA)
+  // =================================================================
+  let deferredInstall = null;
+  const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const installReady = () => !isStandalone() && (!!deferredInstall || isIos());
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstall = e;
+    const b = $('#installBtn'); if (b) b.hidden = false;
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstall = null;
+    const b = $('#installBtn'); if (b) b.hidden = true;
+    toast('¡App instalada! Ya la tienes en tu pantalla de inicio.', 'ok');
+  });
+  async function installApp() {
+    if (deferredInstall) {
+      deferredInstall.prompt();
+      const { outcome } = await deferredInstall.userChoice;
+      deferredInstall = null;
+      if (outcome === 'accepted') { const b = $('#installBtn'); if (b) b.hidden = true; }
+      return;
+    }
+    openModal(`
+      <h2>📱 Instalar en iPhone o iPad</h2>
+      <ol class="steps">
+        <li>Abre esta página en <b>Safari</b>.</li>
+        <li>Toca el botón <b>Compartir</b> (el cuadrado con la flecha hacia arriba ⬆️).</li>
+        <li>Elige <b>Agregar a pantalla de inicio</b> y luego <b>Agregar</b>.</li>
+      </ol>
+      <div class="modal-actions"><button type="button" class="btn primary" data-action="close-modal">Entendido</button></div>`, async () => false);
   }
 
   // ---------- Asistencia de una raid ----------
@@ -1758,6 +2313,7 @@
     const pct = st.asistencia_pct == null ? '—' : st.asistencia_pct + '%';
     return `<div class="grid stats">
       <div class="stat"><div class="value">${esc(st.score ?? 0)}</div><div class="label">Puntaje</div></div>
+      ${dkpOn() ? `<div class="stat"><div class="value">${esc(st.dkp ?? st.score ?? 0)}</div><div class="label">DKP</div></div>` : ''}
       <div class="stat"><div class="value">${esc(pct)}</div><div class="label">Asistencia</div></div>
       <div class="stat"><div class="value">${esc(st.presente ?? 0)}</div><div class="label">Presente</div></div>
       <div class="stat"><div class="value">${esc(st.tarde ?? 0)}</div><div class="label">Tarde</div></div>
@@ -1768,8 +2324,9 @@
 
   // ---------- Perfil ----------
   async function viewProfile(id) {
-    const [p, chars, st, history, adjustments, profiles] = await Promise.all([api.getProfile(id), api.listCharacters(id),
-      api.getStats(id), api.listAttendanceByUser(id), api.listAdjustments(id), api.listProfiles()]);
+    const [p, chars, st, history, adjustments, profiles, loot, allChars, allRaids] = await Promise.all([api.getProfile(id), api.listCharacters(id),
+      api.getStats(id), api.listAttendanceByUser(id), api.listAdjustments(id), api.listProfiles(), api.listLoot({ userId: id }), api.listCharacters(),
+      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z')]);
     const pById = byId(profiles);
     history.sort((a, b) => ((b.raid && b.raid.starts_at) || '').localeCompare((a.raid && a.raid.starts_at) || ''));
     if (!p) {
@@ -1801,6 +2358,12 @@
         </div>
         ${chars.length ? `<div class="grid cards">${chars.map((c) => charCard(c, own)).join('')}</div>`
           : `<div class="empty">${own ? 'Todavía no tienes personajes. ¡Agrega el primero!' : 'Este jugador aún no tiene personajes.'}</div>`}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>💰 Botín recibido (${loot.length})</h2></div>
+        ${loot.length ? lootTableHtml(loot, { cById: byId(allChars), pById, raidsById: byId(allRaids), leader: false })
+          : '<p class="muted">Todavía no ha recibido botín registrado.</p>'}
       </div>
 
       <div class="panel">
@@ -1965,7 +2528,7 @@
         <div class="table-wrap"><table class="players">
           <thead><tr>
             <th>#</th>${th('name', 'Jugador')}${th('char', 'Personaje principal')}<th>Rol</th>
-            ${th('score', 'Puntaje', 'num')}${th('pct', '% Asist.', 'num')}
+            ${th('score', 'Puntaje', 'num')}${dkpOn() ? th('dkp', 'DKP', 'num') : ''}${th('pct', '% Asist.', 'num')}
             ${th('presente', '✅', 'num')}${th('tarde', '⏰', 'num')}${th('falta', '❌', 'num')}${th('justificado', '📝', 'num')}
             <th>Permiso</th>${leader ? '<th></th>' : ''}
           </tr></thead>
@@ -1976,6 +2539,7 @@
               <td>${m ? `<span class="cls" style="--cls:${classColor(m.class)}">${esc(m.name)}</span> <span class="muted small">${esc(m.class)}</span>` : '<span class="muted">—</span>'}</td>
               <td>${m ? `${ROLES[m.role].icon} ${ROLES[m.role].label}` : '<span class="muted">—</span>'}</td>
               <td class="num"><b class="${(s.score || 0) < 0 ? 'neg' : 'gold'}">${esc(s.score ?? 0)}</b></td>
+              ${dkpOn() ? `<td class="num">${esc(s.dkp ?? s.score ?? 0)}</td>` : ''}
               <td class="num">${s.asistencia_pct == null ? '<span class="muted">—</span>' : esc(s.asistencia_pct) + '%'}</td>
               <td class="num">${esc(s.presente ?? 0)}</td><td class="num">${esc(s.tarde ?? 0)}</td>
               <td class="num">${esc(s.falta ?? 0)}</td><td class="num">${esc(s.justificado ?? 0)}</td>
@@ -2005,7 +2569,7 @@
   function openModal(html, onSubmit) {
     modalForm.innerHTML = html + `<div class="form-error" id="formError"></div>`;
     onModalSubmit = onSubmit;
-    modal.showModal();
+    if (!modal.open) modal.showModal();
     const first = modalForm.querySelector('input, select');
     if (first) first.focus();
   }
@@ -2324,6 +2888,7 @@
       }
       toast(id ? 'Raid actualizada' : times > 1 ? `Se programaron ${times} raids (una por semana)` : 'Raid programada', 'ok');
       if (location.hash === '#/raid/' + savedId) route(); else location.hash = '#/raid/' + savedId;
+      if (!id) setTimeout(() => offerDiscord('💬 ¿Avisar en Discord?', discordNewRaidText(data, savedId, times)), 500);
     });
     // Al elegir una raid de Forever se sugiere su core (si hay uno de esa raid)
     const instIn = $('#r-inst'), coreSel = $('#r-core');
@@ -2404,6 +2969,72 @@
         case 'edit-name':  openNameForm(); break;
         case 'close-modal': closeModal(); break;
         case 'wa':         openWhatsApp(el.dataset.kind); break;
+        case 'install':    await installApp(); break;
+        // ----- Botín -----
+        case 'loot-add':    await openLootForm({ raidId: el.dataset.raid || null }); break;
+        case 'loot-edit':   await openLootForm({ id }); break;
+        case 'loot-import': await openGargulImport(el.dataset.raid); break;
+        case 'loot-del':
+          if (!(await askConfirm(dkpOn() ? 'Se borrará el registro y el jugador recupera los DKP que gastó.' : 'Se borrará este registro del historial.',
+            { title: '¿Borrar este ítem entregado?', ok: 'Borrar', danger: true }))) return;
+          await api.deleteLoot(id);
+          toast('Registro borrado', 'ok');
+          route();
+          break;
+        case 'csv-loot': {
+          const [loot, chars, profiles, raids] = await Promise.all([api.listLoot(), api.listCharacters(), api.listProfiles(),
+            api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z')]);
+          const cBy = byId(chars), pBy = byId(profiles), rBy = byId(raids);
+          const rows = loot.map((x) => { const d = new Date(x.awarded_at), c = cBy[x.character_id], r = rBy[x.raid_id];
+            return [ymd(d), x.item_id, x.item_name, c ? fullName(c) : x.winner, c ? c.class : '', (pBy[x.user_id] || {}).display_name || '',
+              r ? r.title : '', x.offspec ? 'Sí' : 'No', x.cost || 0, x.source === 'gargul' ? 'Gargul' : 'Manual']; });
+          downloadCsv(`botin-${fileDate()}.csv`, ['Fecha', 'ItemId', 'Ítem', 'Personaje', 'Clase', 'Jugador', 'Raid', 'Offspec', 'DKP', 'Origen'], rows);
+          break;
+        }
+        case 'csv-dkp': {
+          const [profiles, chars, stats] = await Promise.all([api.listProfiles(), api.listCharacters(), api.listStats()]);
+          const main = {}; chars.forEach((c) => { if (c.is_main) main[c.user_id] = c; });
+          const pBy = byId(profiles);
+          const rows = stats.filter((s) => pBy[s.user_id]).sort((a, b) => (b.dkp || 0) - (a.dkp || 0))
+            .map((s) => [pBy[s.user_id].display_name, main[s.user_id] ? fullName(main[s.user_id]) : '', s.score ?? 0, s.gastado ?? 0, s.dkp ?? 0, s.items ?? 0]);
+          downloadCsv(`dkp-${fileDate()}.csv`, ['Jugador', 'Personaje', 'Ganado', 'Gastado', 'DKP', 'Ítems'], rows);
+          break;
+        }
+        // ----- Ajustes (admin) -----
+        case 'set-webhook': {
+          const url = $('#set-wh').value.trim();
+          if (url && !WEBHOOK_RE.test(url)) return toast('Esa no parece una URL de webhook de Discord. Debe empezar con https://discord.com/api/webhooks/', 'error');
+          await api.saveSetting('discord_webhook', url || null);
+          await loadSettings();
+          toast(url ? 'Webhook guardado. Prueba enviar un mensaje.' : 'Webhook quitado', 'ok');
+          route();
+          break;
+        }
+        case 'test-webhook':
+          el.disabled = true;
+          try {
+            await sendDiscord(`✅ El Raid Planner de *${CFG.CLAN_NAME || 'el clan'}* ya puede avisar en este canal.\n${SITE_URL()}`);
+            toast('Mensaje de prueba enviado. Revisa el canal de Discord.', 'ok');
+          } finally { el.disabled = false; }
+          break;
+        case 'del-webhook':
+          if (!(await askConfirm('Los líderes ya no podrán enviar avisos a Discord desde aquí.', { title: '¿Quitar el webhook?', ok: 'Quitar', danger: true }))) return;
+          await api.saveSetting('discord_webhook', null);
+          await loadSettings();
+          toast('Webhook quitado', 'ok');
+          route();
+          break;
+        case 'toggle-dkp': {
+          const on = !dkpOn();
+          if (!(await askConfirm(on ? 'Se mostrarán los DKP en Botín, Jugadores y los perfiles, y podrás poner costo a los ítems.'
+            : 'Se ocultan los DKP. Los costos ya registrados se guardan por si lo vuelves a activar.',
+          { title: on ? '🪙 ¿Activar DKP?' : '¿Desactivar DKP?', ok: on ? 'Activar' : 'Desactivar' }))) return;
+          await api.saveSetting('dkp_enabled', on ? 'true' : 'false');
+          await loadSettings();
+          toast(on ? 'DKP activado' : 'DKP desactivado', 'ok');
+          route();
+          break;
+        }
         // ----- Reservas suaves -----
         case 'sr-add': {
           const msg = $('#sr-msg'), nameIn = $('#sr-name');
@@ -2467,10 +3098,10 @@
             const m = main[p.id], s = sBy[p.id] || {};
             return [p.display_name, m ? m.name : '', m ? m.surname || '' : '', m ? m.class : '', m ? m.spec || '' : '',
               m ? ROLES[m.role].label : '', USER_ROLES[p.role], s.score ?? 0, s.asistencia_pct ?? '',
-              s.presente ?? 0, s.tarde ?? 0, s.falta ?? 0, s.justificado ?? 0];
+              s.presente ?? 0, s.tarde ?? 0, s.falta ?? 0, s.justificado ?? 0, ...(dkpOn() ? [s.gastado ?? 0, s.dkp ?? 0] : [])];
           }).sort((a, b) => b[7] - a[7]);
           downloadCsv(`ranking-${fileDate()}.csv`, ['Jugador', 'Personaje', 'Apellido', 'Clase', 'Especialización', 'Rol',
-            'Permiso', 'Puntaje', '% Asistencia', 'Presente', 'Tarde', 'Falta', 'Justificado'], rows);
+            'Permiso', 'Puntaje', '% Asistencia', 'Presente', 'Tarde', 'Falta', 'Justificado', ...(dkpOn() ? ['DKP gastado', 'DKP'] : [])], rows);
           break;
         }
         case 'csv-attendance':
@@ -2545,8 +3176,8 @@
           await api.saveCore({ id, published: pub });
           toast(pub ? 'Core publicado' : 'Core oculto', 'ok');
           await route();
-          if (pub && await askConfirm('Se abrirá el mensaje con los grupos para enviarlo al grupo del clan.',
-            { title: '📲 ¿Avisar por WhatsApp?', ok: 'Sí, avisar' })) openWhatsApp('core');
+          if (pub && await askConfirm(`Se abrirá el mensaje con los grupos para enviarlo ${discordOn() ? 'por WhatsApp o Discord' : 'al grupo del clan'}.`,
+            { title: discordOn() ? '📣 ¿Avisar al clan?' : '📲 ¿Avisar por WhatsApp?', ok: 'Sí, avisar' })) openWhatsApp('core');
           break;
         }
         case 'del-core': {
@@ -2565,7 +3196,13 @@
           if (!(await askConfirm(msg, { title: RAID_STATUS[status].icon + ' ' + RAID_STATUS[status].label, ok: 'Sí', danger: status === 'cancelada' }))) return;
           await api.saveRaid({ id, status });
           toast('Raid ' + RAID_STATUS[status].label.toLowerCase(), 'ok');
-          route();
+          await route();
+          if (status === 'cancelada') {
+            const raid = await api.getRaid(id);
+            await offerDiscord('💬 ¿Avisar la cancelación en Discord?', `❌ Raid cancelada: *${raid.title}*
+🗓️ Era el ${discordTime(raid.starts_at)}
+${SITE_URL()}#/raid/${id}`);
+          }
           break;
         }
         case 'del-raid': {
@@ -2615,6 +3252,11 @@
     const open = $('#nav').classList.toggle('open');
     $('#menuBtn').setAttribute('aria-expanded', String(open));
   });
+
+  // App instalable: el service worker guarda la web para abrirla rápido (siempre busca la versión nueva primero)
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker:', e)));
+  }
 
   boot();
 })();
