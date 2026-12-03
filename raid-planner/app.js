@@ -2289,7 +2289,7 @@
         ${editable ? `<td class="bis-pick">
           ${opts.length ? `<select class="bis-sel" data-slot="${s.id}" aria-label="Elegir ${esc(s.label)} de ${esc(src.label)}">
             <option value="">Elegir de ${esc(src.label)}…</option>
-            ${opts.map((it) => `<option value="${it.id}" ${cur && cur.item_id === it.id ? 'selected' : ''}>${it.bis ? '⭐ ' : ''}${esc(it.name)}${it.rank && !it.bis ? ` (${esc(it.rank)})` : it.delta ? ` (${it.delta})` : ''}${it.source ? ' · ' + esc(it.source) : ''}</option>`).join('')}
+            ${opts.map((it) => `<option value="${it.id}" ${cur && cur.item_id === it.id ? 'selected' : ''}>${it.bis ? '⭐ ' : ''}${esc(it.name)}${it.rank && !it.bis ? ` (${esc(it.rank)})` : it.delta ? ` (${it.delta})` : ''}${it.source ? ' · ' + esc(it.source.length > 60 ? it.source.slice(0, 57) + '…' : it.source) : ''}</option>`).join('')}
           </select>` : ''}
           <div class="bis-wh">
             <input class="bis-link" data-slot="${s.id}" placeholder="o pega un link de Wowhead" autocomplete="off" aria-label="Link de Wowhead para ${esc(s.label)}">
