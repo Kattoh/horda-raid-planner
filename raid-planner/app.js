@@ -363,6 +363,10 @@
         if (!x || (x.user_id !== d.currentUserId && !demoIsLeader())) throw new Error('No tienes permiso para hacer eso.');
         d.soft_reserves = d.soft_reserves.filter((y) => y.id !== id); save();
       },
+      async syncArmory() {
+        await new Promise((r) => setTimeout(r, 600));
+        return { checked: d.characters.filter((c) => c.armory_synced_at).length, updated: 0, unchanged: 0, failed: 0, demo: true };
+      },
       async lookupItem(id) {
         const known = { 19019: ['Trueno Furioso, espada bendita del Hijo del Viento', 'LEGENDARY'], 18814: ['Gargantilla del Señor del Fuego', 'EPIC'],
           17076: ['Escudo de Bonereaver', 'EPIC'], 16800: ['Botas de Arcanista', 'EPIC'] }[id];
@@ -674,6 +678,12 @@
       async deleteSoftReserve(id) {
         const rows = must(await sb.from('soft_reserves').delete().eq('id', id).select('id'));
         if (!rows.length) throw new Error('No se pudo quitar: las reservas están cerradas o no es tuya.');
+      },
+      async syncArmory() {
+        const { data, error } = await sb.functions.invoke('armory', { body: { sync: true, region: CFG.REGION || 'us' } });
+        if (error) throw new Error('No se pudo conectar con el Armory.');
+        if (data && data.error) throw new Error(data.error);
+        return data;
       },
       async lookupItem(id) {
         const { data, error } = await sb.functions.invoke('armory', { body: { itemId: id, region: CFG.REGION || 'us' } });
@@ -2099,6 +2109,7 @@
           ${leader ? `<div class="btn-row">
             <button class="btn small ${core.published ? '' : 'primary'}" data-action="core-publish" data-id="${esc(core.id)}">${core.published ? '🔒 Ocultar' : '📢 Publicar'}</button>
             ${core.published ? '<button class="btn small wa-btn" data-action="wa" data-kind="core">📲 WhatsApp</button>' : ''}
+            <button class="btn small" data-action="armory-sync" title="Trae el nivel y nivel de objeto actuales desde el Armory de Blizzard">🔄 Actualizar niveles</button>
             <button class="btn small" data-action="edit-core" data-id="${esc(core.id)}">✏️ Editar</button>
             <button class="btn small danger" data-action="del-core" data-id="${esc(core.id)}">🗑️ Borrar</button>
           </div>` : ''}
@@ -2550,7 +2561,7 @@
       <div class="char-card" style="--cls:${classColor(c.class)}">
         <div class="char-top">
           <span class="char-name">${esc(c.name)}${c.surname ? ` <span class="char-surname">${esc(c.surname)}</span>` : ''}</span>
-          <span>${c.armory_synced_at ? `<span class="badge" title="Datos del Armory de Blizzard">🔒 Armory</span> ` : ''}${c.is_main ? `<span class="badge main">★ Principal</span>` : ''}</span>
+          <span>${c.armory_synced_at ? `<span class="badge" title="Datos del Armory de Blizzard. Se actualizan solos cada 6 horas (última vez: ${esc(new Date(c.armory_synced_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }))})">🔒 Armory</span> ` : ''}${c.is_main ? `<span class="badge main">★ Principal</span>` : ''}</span>
         </div>
         ${c.guild ? `<div class="char-meta">&lt;${esc(c.guild)}&gt;</div>` : ''}
         <div class="char-meta">Nivel ${esc(c.level)}${c.race ? ' · ' + esc(c.race) : ''} · ${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''} · ${role.icon} ${esc(role.label)}</div>
@@ -3119,6 +3130,18 @@
         case 'wa':         openWhatsApp(el.dataset.kind); break;
         case 'install':    await installApp(); break;
         case 'confirm-req': await openConfirmRequest(id); break;
+        case 'armory-sync': {
+          el.disabled = true;
+          const old = el.textContent;
+          el.textContent = '🔄 Actualizando…';
+          try {
+            const r = await api.syncArmory();
+            toast(r.checked === 0 ? 'Los niveles ya estaban al día (se actualizan solos cada 6 horas).'
+              : `Armory: ${r.checked} personajes revisados, ${r.updated} con cambios${r.failed ? `, ${r.failed} no encontrados` : ''}.`, 'ok');
+            route();
+          } finally { el.disabled = false; el.textContent = old; }
+          break;
+        }
         case 'save-wa': {
           const res = parsePhone($('#my-wa').value);
           if (res.error) { $('#wa-msg').textContent = '⚠️ ' + res.error; return; }
