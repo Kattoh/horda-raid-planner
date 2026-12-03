@@ -213,6 +213,146 @@ async function wowtbcList(slug: string) {
 }
 
 // ---------------------------------------------------------------------
+//  Wowhead: guías BiS de WoW: Forever (una por especialización).
+//  La página trae la guía en "markup" (tablas Rango | Ítem | Fuente) y
+//  los datos de cada ítem (nombre, calidad, ícono y ranura). La ranura
+//  sale del propio ítem, así no dependemos de cómo se llame cada sección.
+//  Se guardan 6 horas en memoria.
+// ---------------------------------------------------------------------
+const wowheadCache = new Map<string, { at: number; data: unknown }>();
+const WH_QUALITY = ["POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM"];
+// slotbak de Wowhead → nuestras ranuras
+const WH_SLOTS: Record<number, string[]> = {
+  1: ["head"], 2: ["neck"], 3: ["shoulder"], 5: ["chest"], 20: ["chest"], 6: ["waist"], 7: ["legs"], 8: ["feet"],
+  9: ["wrist"], 10: ["hands"], 11: ["finger1", "finger2"], 12: ["trinket1", "trinket2"], 16: ["back"],
+  13: ["main", "off"], 21: ["main"], 17: ["main"], 22: ["off"], 14: ["off"], 23: ["off"],
+  15: ["ranged"], 25: ["ranged"], 26: ["ranged"], 28: ["ranged"],
+};
+// Tipos de enlace de Wowhead → número de tipo en WH.Gatherer.addData
+const WH_TYPES: Record<string, number> = { npc: 1, object: 2, item: 3, itemset: 4, quest: 5, spell: 6, zone: 7, faction: 8, skill: 15, currency: 17 };
+const WH_RANK: [RegExp, string, number][] = [
+  [/\bbis\b/i, "BiS", 0], [/great/i, "Muy bueno", 1], [/good/i, "Bueno", 2], [/okay|decent/i, "Aceptable", 3], [/option/i, "Opción", 3],
+];
+const WH_SLOT_WORDS = /^(head|neck|shoulders?|back|chest|wrists?|hands|waist|legs|feet|ring \d|trinket \d|main hand|off hand|ranged|two hand|helm & legs)$/i;
+
+// Lee un string de JavaScript que empieza en h[i] (la comilla)
+function readJsString(h: string, i: number): string {
+  let j = i + 1;
+  while (j < h.length && h[j] !== '"') j += h[j] === "\\" ? 2 : 1;
+  return JSON.parse(h.slice(i, j + 1));
+}
+// Lee un objeto JSON que empieza en h[i] (la llave), respetando los strings
+function readJsonObject(h: string, i: number): any {
+  let depth = 0, j = i, inStr = false;
+  for (; j < h.length; j++) {
+    const ch = h[j];
+    if (inStr) { if (ch === "\\") j++; else if (ch === '"') inStr = false; continue; }
+    if (ch === '"') inStr = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) break;
+  }
+  return JSON.parse(h.slice(i, j + 1));
+}
+
+function parseWowhead(html: string, path: string) {
+  // Datos de ítems, PNJ, misiones, etc.
+  const db: Record<number, Record<string, any>> = {};
+  const re = /WH\.Gatherer\.addData\((\d+),\s*\d+,\s*\{/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    try { Object.assign((db[+m[1]] ??= {}), readJsonObject(html, m.index + m[0].length - 1)); } catch (_) { /* se ignora */ }
+  }
+  const start = html.indexOf('WH.markup.printHtml("[');
+  if (start < 0) return { error: "No se pudo leer la guía de Wowhead." };
+  const text = readJsString(html, start + "WH.markup.printHtml(".length);
+
+  const nameOf = (type: string, id: string) => db[WH_TYPES[type]]?.[id]?.name_enus ?? null;
+  const plain = (s: string) => s
+    .replace(/\[(npc|object|item|itemset|quest|spell|zone|faction|skill|currency)=(\d+)[^\]]*\]/g, (_, t, id) => {
+      const n = nameOf(t, id);
+      return n ? (t === "quest" ? `Misión: ${n}` : n) : "";
+    })
+    .replace(/\[[^\]]*\]|\b(npc|quest|item|zone)=\d+\]?/g, " ")
+    .replace(/\s+/g, " ").trim();
+
+  // Fases = secciones [h2]; si la guía no tiene, una sola
+  const parts: { label: string; body: string }[] = [];
+  const h2 = /\[h2([^\]]*)\]([\s\S]*?)\[\/h2\]/g;
+  let last = 0, label = "Actual";
+  while ((m = h2.exec(text))) {
+    parts.push({ label, body: text.slice(last, m.index) });
+    const toc = /toc="([^"]*)"/.exec(m[1]);
+    label = (toc ? toc[1] : m[2]).trim();
+    last = h2.lastIndex;
+  }
+  parts.push({ label, body: text.slice(last) });
+  // Lo que va antes de la primera fase (tabla resumen) se suma a esa fase
+  if (parts.length > 1) { parts[1].body = parts[0].body + parts[1].body; parts.shift(); }
+
+  const phaseName = (l: string) => {
+    const ph = /phase\s*(\d+)/i.exec(l);
+    if (ph) return `Fase ${ph[1]}`;
+    if (/pre.?raid/i.test(l)) return "Pre-raid";
+    return "Actual";
+  };
+  const phases: { key: string; label: string; slots: Record<string, any[]> }[] = [];
+  for (const part of parts) {
+    const slots: Record<string, any[]> = {};
+    for (const tr of part.body.match(/\[tr\][\s\S]*?\[\/tr\]/g) ?? []) {
+      const cells = [...tr.matchAll(/\[td[^\]]*\]([\s\S]*?)\[\/td\]/g)].map((c) => c[1]);
+      const ic = cells.findIndex((c) => /\[item=\d+/.test(c));
+      if (ic < 1) continue;
+      const rankTxt = plain(cells.slice(0, ic).join(" "));
+      const rk = WH_SLOT_WORDS.test(rankTxt) ? WH_RANK[0] : WH_RANK.find(([r]) => r.test(rankTxt));
+      const rank = rk ? rk[1] : (rankTxt || "Opción");
+      const order = rk ? rk[2] : 3;
+      const source = plain(cells.slice(ic + 1).join(" · ").replace(/\s+or\s+/g, " o ")) || null;
+      for (const im of cells[ic].matchAll(/\[item=(\d+)/g)) {
+        const id = +im[1];
+        const it = db[3]?.[id];
+        const ours = it ? WH_SLOTS[it.jsonequip?.slotbak] : null;
+        if (!ours) continue;
+        for (const s of ours) {
+          const list = (slots[s] ??= []);
+          if (list.some((x) => x.id === id)) continue;
+          list.push({ id, name: it.name_enus, bis: order === 0, rank, order, quality: WH_QUALITY[it.quality] ?? null, th: it.jsonequip?.slotbak === 17,
+            source, icon: it.icon ? `https://wow.zamimg.com/images/wow/icons/medium/${String(it.icon).toLowerCase()}.jpg` : null });
+        }
+      }
+    }
+    if (!Object.keys(slots).length) continue;
+    for (const s of Object.keys(slots)) slots[s].sort((a, b) => a.order - b.order);
+    const key = phaseName(part.label);
+    const prev = phases.find((p) => p.key === key);
+    if (prev) for (const [s, l] of Object.entries(slots)) prev.slots[s] = [...(prev.slots[s] ?? []), ...l.filter((x) => !(prev.slots[s] ?? []).some((y) => y.id === x.id))];
+    else phases.push({ key, label: key, slots });
+  }
+  if (!phases.length) return { error: "La guía de Wowhead no trae tablas de ítems." };
+  // Una sección sin fase (resumen) se suma a la primera fase con nombre
+  const gen = phases.findIndex((p) => p.key === "Actual");
+  if (gen >= 0 && phases.length > 1) {
+    const [g] = phases.splice(gen, 1);
+    const t = phases[0];
+    for (const [s, l] of Object.entries(g.slots)) {
+      const rest = (t.slots[s] ?? []).filter((x) => !l.some((y) => y.id === x.id));
+      t.slots[s] = [...l, ...rest].sort((a, b) => a.order - b.order);
+    }
+  }
+  return { spec: path, phases };
+}
+
+async function wowheadList(path: string) {
+  if (!/^[a-z]+\/[a-z-]+\/bis-gear(-tank|-dps)?$/.test(path)) return { error: "Especialización no válida." };
+  const hit = wowheadCache.get(path);
+  if (hit && Date.now() - hit.at < 6 * 3600 * 1000) return hit.data;
+  const r = await fetch(`https://www.wowhead.com/forever/guide/classes/${path}`, { headers: { "User-Agent": "Mozilla/5.0 (RaidPlanner)" } });
+  if (!r.ok) return { error: `Wowhead no respondió (${r.status}). Inténtalo más tarde.` };
+  const data = parseWowhead(await r.text(), path);
+  if (!("error" in data)) wowheadCache.set(path, { at: Date.now(), data });
+  return data;
+}
+
+// ---------------------------------------------------------------------
 //  Tooltip: convierte la "vista previa" del ítem de Blizzard en líneas
 //  { l: texto izquierda, r: texto derecha, c: color } listas para mostrar.
 //  Se guarda 1 día en memoria.
@@ -276,7 +416,7 @@ async function itemTooltip(id: number, region: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { name, surname, region: reg, itemId, sync, wowtbc, tooltip } = await req.json();
+    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
 
     if (sync) return json(await syncAll(region));
@@ -299,6 +439,9 @@ Deno.serve(async (req) => {
 
     // Listas BiS de Warcraft Forever publicadas en wowtbc.gg (por especialización)
     if (wowtbc) return json(await wowtbcList(String(wowtbc)));
+
+    // Guías BiS de WoW: Forever en Wowhead (por especialización)
+    if (wowhead) return json(await wowheadList(String(wowhead)));
 
     if (!name || !surname) return json({ error: "Escribe el nombre y el apellido del personaje." }, 400);
 
