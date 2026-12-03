@@ -63,6 +63,7 @@ grant insert on public.push_outbox to authenticated;
 grant usage on sequence public.push_outbox_id_seq to authenticated;
 grant select, insert, update, delete on public.push_outbox to service_role;
 grant usage on sequence public.push_outbox_id_seq to service_role;
+grant select on public.clan_settings to service_role;   -- la función lee site_url
 
 -- Pide a la función que envíe la cola
 create or replace function public.push_post() returns void
