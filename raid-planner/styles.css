@@ -387,7 +387,7 @@ code { background: var(--bg-2); border: 1px solid var(--border); border-radius: 
 .coming .icon { font-size: 2.5rem; }
 
 /* ----- Celular ----- */
-@media (max-width: 1120px) {
+@media (max-width: 1320px) {
   .topbar { flex-wrap: wrap; padding: 10px 16px; }
   .menu-btn { display: block; }
   .nav { display: none; flex-basis: 100%; flex-direction: column; align-items: stretch; gap: 2px; padding-top: 8px; }
@@ -572,3 +572,48 @@ tr.bis-got td { background: rgba(92, 184, 92, .06); }
 .rsvp-state.saved { border-left-color: var(--ok); animation: rsvp-pop .35s ease-out; }
 @keyframes rsvp-pop { from { transform: scale(.97); opacity: .5; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .rsvp-state.saved { animation: none; } }
+
+/* Fiabilidad */
+.fiab { display: flex; align-items: center; gap: 14px; background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+.fiab-big { font-size: 1.8em; font-weight: 700; min-width: 72px; text-align: center; }
+.fiab-parts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; color: var(--muted); }
+.fiab-hi { color: var(--ok); }
+.fiab-mid { color: var(--gold-2); }
+.fiab-lo { color: #ff8a80; }
+.fiab-pill { font-weight: 600; }
+
+/* Calendario sincronizado */
+.cal-sync-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.linklike { background: none; border: 0; padding: 0; color: var(--gold-2); text-decoration: underline; font: inherit; cursor: pointer; }
+
+/* Postulaciones */
+.apply { max-width: 680px; margin: 24px auto; }
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.day-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.day-pick { position: relative; cursor: pointer; }
+.day-pick input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.day-pick span { display: inline-block; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-2); }
+.day-pick input:checked + span { background: var(--gold); color: #1a1408; border-color: var(--gold); font-weight: 600; }
+.day-pick input:focus-visible + span { outline: 2px solid var(--gold-2); outline-offset: 2px; }
+.app-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin-top: 12px; background: var(--bg-2); }
+.app-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 8px; }
+.app-text { margin: 6px 0; white-space: pre-wrap; }
+.app-comments { border-top: 1px dashed var(--border); margin-top: 8px; padding-top: 8px; }
+.app-comment { font-size: .92em; margin-bottom: 6px; }
+.nav-count { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--danger); color: #fff; font-size: .75em; font-weight: 700; text-align: center; }
+
+/* Banco del clan */
+.bank-gold { font-size: 1.1em; font-weight: 700; color: var(--gold-2); align-self: center; }
+.bank-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.bank-filters input { flex: 1; min-width: 180px; }
+.qty-ctl { display: inline-flex; align-items: center; gap: 8px; }
+.qty-ctl .btn { min-width: 30px; padding: 2px 8px; }
+tr.bank-empty td { opacity: .55; }
+.bank-req { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; border: 1px solid var(--border);
+  border-left: 3px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-top: 8px; background: var(--bg-2); }
+.bank-req.st-pendiente { border-left-color: var(--gold); }
+.bank-req.st-aprobado { border-left-color: #6aa6ff; }
+.bank-req.st-entregado { border-left-color: var(--ok); opacity: .8; }
+.bank-req.st-rechazado { border-left-color: var(--danger); opacity: .7; }
+.bank-req .btn-row { grid-column: 1 / -1; }
+.bank-req .btn-row:empty { display: none; }

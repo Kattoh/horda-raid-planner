@@ -306,6 +306,17 @@
       { user_id: 'u4', slots: ['6-noche', '6-trasnoche', '5-noche'], note: '', updated_at: new Date().toISOString() }];
     if (!Array.isArray(d.bis)) d.bis = []; // listas BiS
     if (!Array.isArray(d.boss_kills)) d.boss_kills = []; // jefes derrotados
+    if (!Array.isArray(d.applications)) d.applications = [{ id: 'ap1', char_name: 'Zul', char_surname: 'Colmillo', class: 'Chamán', role: 'sanador', level: 60,
+      discord: 'zul_colmillo', days: ['mie', 'vie', 'sab'], schedule: 'desde las 21:00', experience: 'Hice Molten Core y BWL en Classic.',
+      message: 'Busco un clan tranquilo para raidear los fines de semana.', status: 'pendiente', created_at: new Date().toISOString() }];
+    if (!Array.isArray(d.app_comments)) d.app_comments = [];
+    if (!Array.isArray(d.bank_items)) d.bank_items = [
+      { id: 'bk1', name: 'Lingote de torio', item_id: 12359, item_icon: 'https://wow.zamimg.com/images/wow/icons/medium/inv_ingot_07.jpg', item_quality: 'COMMON', qty: 40, category: 'Materiales', note: null },
+      { id: 'bk2', name: 'Poción de protección contra el Fuego superior', item_id: 13457, item_icon: 'https://wow.zamimg.com/images/wow/icons/medium/inv_potion_24.jpg', item_quality: 'COMMON', qty: 12, category: 'Consumibles', note: 'Para Onyxia' },
+      { id: 'bk3', name: 'Tela rúnica', item_id: 14047, item_icon: 'https://wow.zamimg.com/images/wow/icons/medium/inv_fabric_purple_01.jpg', item_quality: 'COMMON', qty: 0, category: 'Materiales', note: null }];
+    if (!d.bank_info) d.bank_info = { gold: 350 };
+    if (!Array.isArray(d.bank_requests)) d.bank_requests = [{ id: 'rq1', user_id: 'u2', bank_item_id: 'bk2', item_name: 'Poción de protección contra el Fuego superior',
+      item_id: 13457, item_icon: 'https://wow.zamimg.com/images/wow/icons/medium/inv_potion_24.jpg', item_quality: 'COMMON', qty: 2, reason: 'Para tanquear Onyxia', status: 'pendiente', created_at: new Date().toISOString() }];
     if (!Array.isArray(d.contacts)) d.contacts = [{ user_id: 'u3', whatsapp: '56911111111' }]; // WhatsApp de ejemplo
     const save =() => { try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (_) { /* sin almacenamiento */ } };
     const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -513,6 +524,90 @@
         const me = d.profiles.find((x) => x.id === d.currentUserId);
         if (!me || me.role !== 'admin') throw new Error('No tienes permiso para hacer eso.');
         d.settings[key] = value; save();
+      },
+      // ----- Fiabilidad (en la demo se calcula aquí; sin historial de bajas) -----
+      async listReliability() {
+        const done = new Set(d.raids.filter((r) => r.status === 'completada').map((r) => r.id));
+        return d.profiles.map((p) => {
+          let cumplio = 0, tarde = 0, falto = 0;
+          d.signups.filter((s) => s.user_id === p.id && s.status === 'voy' && done.has(s.raid_id)).forEach((s) => {
+            const a = d.attendance.find((x) => x.raid_id === s.raid_id && x.user_id === p.id);
+            if (!a) return;
+            if (a.status === 'presente' || a.status === 'tarde') cumplio++;
+            if (a.status === 'tarde') tarde++;
+            if (a.status === 'falta') falto++;
+          });
+          const tot = cumplio + falto;
+          return { user_id: p.id, cumplio, tarde, falto, bajas_tarde: 0, fiabilidad: tot ? Math.round((100 * cumplio) / tot) : null };
+        });
+      },
+      // ----- Calendario sincronizado -----
+      async myCalendarToken(reset) {
+        if (reset || !d.cal_token) { d.cal_token = Math.random().toString(16).slice(2, 14) + Math.random().toString(16).slice(2, 14); save(); }
+        return d.cal_token;
+      },
+      // ----- Postulaciones -----
+      async submitApplication(p) {
+        if (p.website) return { ok: true };
+        if (!p.char_name || !p.discord || !p.class || !p.role) return { error: 'Completa los campos marcados con *.' };
+        d.applications = d.applications || [];
+        if (d.applications.some((a) => a.status === 'pendiente' && a.discord.toLowerCase() === p.discord.toLowerCase())) {
+          return { error: 'Ya tienes una postulación pendiente. Los líderes te contactarán por Discord.' };
+        }
+        d.applications.push({ id: 'ap' + Date.now(), char_name: p.char_name.trim(), char_surname: (p.char_surname || '').trim() || null, class: p.class, role: p.role,
+          level: p.level ? parseInt(p.level, 10) : null, discord: p.discord.trim(), days: p.days || [], schedule: p.schedule || null,
+          experience: p.experience || null, message: p.message || null, status: 'pendiente', created_at: new Date().toISOString() });
+        save();
+        return { ok: true };
+      },
+      async listApplications() { return demoIsLeader() ? clone(d.applications || []) : []; },
+      async decideApplication(id, status) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        const a = (d.applications || []).find((x) => x.id === id);
+        if (a) { a.status = status; a.decided_by = d.currentUserId; a.decided_at = new Date().toISOString(); save(); }
+      },
+      async deleteApplication(id) {
+        d.applications = (d.applications || []).filter((x) => x.id !== id);
+        d.app_comments = (d.app_comments || []).filter((x) => x.app_id !== id); save();
+      },
+      async listAppComments() { return demoIsLeader() ? clone(d.app_comments || []) : []; },
+      async addAppComment(appId, body) {
+        d.app_comments = d.app_comments || [];
+        d.app_comments.push({ id: 'ac' + Date.now(), app_id: appId, author: d.currentUserId, body, created_at: new Date().toISOString() }); save();
+      },
+      async deleteAppComment(id) { d.app_comments = (d.app_comments || []).filter((x) => x.id !== id); save(); },
+      // ----- Banco del clan -----
+      async listBank() {
+        return { items: clone(d.bank_items), info: clone(d.bank_info), requests: clone(d.bank_requests) };
+      },
+      async saveBankItem(row) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        const now = new Date().toISOString();
+        if (row.id) { const i = d.bank_items.findIndex((x) => x.id === row.id); d.bank_items[i] = { ...d.bank_items[i], ...row, updated_at: now }; }
+        else d.bank_items.push({ ...row, id: 'bk' + Date.now(), updated_at: now, updated_by: d.currentUserId });
+        save();
+      },
+      async deleteBankItem(id) { d.bank_items = d.bank_items.filter((x) => x.id !== id); save(); },
+      async setBankGold(gold) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        Object.assign(d.bank_info, { gold, updated_at: new Date().toISOString(), updated_by: d.currentUserId }); save();
+      },
+      async createBankRequest(row) {
+        d.bank_requests.push({ ...row, id: 'rq' + Date.now(), user_id: d.currentUserId, status: 'pendiente', created_at: new Date().toISOString() }); save();
+      },
+      async updateBankRequest(id, patch) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        Object.assign(d.bank_requests.find((x) => x.id === id) || {}, patch); save();
+      },
+      async deleteBankRequest(id) { d.bank_requests = d.bank_requests.filter((x) => x.id !== id); save(); },
+      async deliverBankRequest(id) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        const r = d.bank_requests.find((x) => x.id === id);
+        if (!r || !['pendiente', 'aprobado'].includes(r.status)) throw new Error('Ese pedido ya no está pendiente.');
+        Object.assign(r, { status: 'entregado', decided_by: d.currentUserId, decided_at: new Date().toISOString() });
+        const it = d.bank_items.find((x) => x.id === r.bank_item_id);
+        if (it) it.qty = Math.max(0, it.qty - r.qty);
+        save();
       },
       // ----- Avisos al celular (en la demo no hay servidor: la prueba se muestra en este navegador) -----
       async pushKey() { return null; },
@@ -804,6 +899,69 @@
         must(await sb.from('clan_settings').upsert(
           { key, value, is_public: key !== 'discord_webhook', updated_at: new Date().toISOString() }, { onConflict: 'key' }));
       },
+      // ----- Fiabilidad -----
+      async listReliability() {
+        const { data, error } = await sb.from('player_reliability').select('*');
+        return error ? [] : data;   // si falta la migración, sin datos
+      },
+      // ----- Calendario sincronizado -----
+      async myCalendarToken(reset = false) {
+        const { data, error } = await sb.rpc('my_calendar_token', { p_reset: !!reset });
+        if (error) throw new Error('No se pudo crear tu enlace de calendario.');
+        return data;
+      },
+      // ----- Postulaciones -----
+      async submitApplication(p) {
+        const { data, error } = await sb.rpc('submit_application', { p });
+        if (error) return { error: 'No se pudo enviar. Inténtalo de nuevo en un momento.' };
+        return data;
+      },
+      async listApplications() {
+        const { data, error } = await sb.from('applications').select('*').order('created_at', { ascending: false });
+        return error ? [] : data;
+      },
+      async decideApplication(id, status) {
+        must(await sb.from('applications').update({ status, decided_by: S.uid, decided_at: new Date().toISOString() }).eq('id', id).select('id'));
+      },
+      async deleteApplication(id) { must(await sb.from('applications').delete().eq('id', id).select('id')); },
+      async listAppComments() {
+        const { data, error } = await sb.from('application_comments').select('*');
+        return error ? [] : data;
+      },
+      async addAppComment(appId, body) { must(await sb.from('application_comments').insert({ app_id: appId, body })); },
+      async deleteAppComment(id) { must(await sb.from('application_comments').delete().eq('id', id).select('id')); },
+      // ----- Banco del clan -----
+      async listBank() {
+        const [i, n, r] = await Promise.all([sb.from('bank_items').select('*'), sb.from('bank_info').select('*').eq('id', 1).maybeSingle(),
+          sb.from('bank_requests').select('*').order('created_at', { ascending: false }).limit(300)]);
+        return { items: i.error ? [] : i.data, info: (n.data || { gold: 0 }), requests: r.error ? [] : r.data };
+      },
+      async saveBankItem(row) {
+        const { id, ...rest } = row;
+        const data = { ...rest, updated_at: new Date().toISOString(), updated_by: S.uid };
+        if (id) {
+          const rows = must(await sb.from('bank_items').update(data).eq('id', id).select('id'));
+          if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+        } else must(await sb.from('bank_items').insert(data));
+      },
+      async deleteBankItem(id) { must(await sb.from('bank_items').delete().eq('id', id).select('id')); },
+      async setBankGold(gold) {
+        const rows = must(await sb.from('bank_info').update({ gold, updated_at: new Date().toISOString(), updated_by: S.uid }).eq('id', 1).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async createBankRequest(row) { must(await sb.from('bank_requests').insert({ ...row, user_id: S.uid })); },
+      async updateBankRequest(id, patch) {
+        const rows = must(await sb.from('bank_requests').update(patch).eq('id', id).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async deleteBankRequest(id) {
+        const rows = must(await sb.from('bank_requests').delete().eq('id', id).select('id'));
+        if (!rows.length) throw new Error('Ese pedido ya no se puede cancelar.');
+      },
+      async deliverBankRequest(id) {
+        const { error } = await sb.rpc('bank_deliver', { p_req: id });
+        if (error) throw new Error(error.message);
+      },
       // ----- Avisos al celular -----
       async pushKey() {
         const { data, error } = await sb.functions.invoke('armory', { body: { push_key: true } });
@@ -1030,7 +1188,11 @@
       return renderRsvp();
     }
 
-    if (!S.uid) return renderLogin();
+    // Postular al clan: también funciona sin iniciar sesión
+    if (!S.uid) {
+      bindPublicHash();
+      return /^#\/postular/.test(location.hash) ? renderApply() : renderLogin();
+    }
 
     S.me = await api.getProfile(S.uid).catch(() => null);
     if (!S.me) {
@@ -1078,7 +1240,21 @@
   // =================================================================
   //  PANTALLA DE INICIO DE SESIÓN
   // =================================================================
+  // Páginas que se ven sin iniciar sesión (postular y confirmar con un toque)
+  let publicHashBound = false;
+  function bindPublicHash() {
+    if (publicHashBound) return;
+    publicHashBound = true;
+    window.addEventListener('hashchange', () => {
+      if (S.uid) return;
+      if (/^#\/postular/.test(location.hash)) renderApply();
+      else if (/^#\/c\//.test(location.hash)) renderRsvp();
+      else renderLogin();
+    });
+  }
+
   async function renderLogin() {
+    bindPublicHash();
     $('#topbar').hidden = true;
     const clan = esc(CFG.CLAN_NAME || 'nuestro clan');
     let body;
@@ -1108,6 +1284,7 @@
         <h1>${clan}</h1>
         <p class="muted">Raid Planner</p>
         <div class="panel">${body}</div>
+        <p class="muted small" style="margin-top:14px">¿Quieres unirte al clan? <a href="#/postular">📝 Postula aquí</a></p>
       </div>`;
   }
 
@@ -1127,6 +1304,7 @@
       ${roleBadge(S.me.role)}
       <button class="btn small" data-action="install" id="installBtn" ${installReady() ? '' : 'hidden'}>📱 Instalar app</button>
       <button class="btn small" data-action="logout">Salir</button>`;
+    refreshAppBadge();
     const adm = $('#nav a[data-route="ajustes"]');
     if (adm) adm.hidden = S.me.role !== 'admin';
   }
@@ -1160,6 +1338,9 @@
         case 'botin':      return await viewLoot();
         case 'bis':        return parts[1] ? await viewBisChar(parts[1]) : await viewBisAll();
         case 'ajustes':    return await viewSettings();
+        case 'banco':      return await viewBank();
+        case 'postular':   return renderApply();
+        case 'postulaciones': return await viewApplications();
         default:           location.hash = '#/inicio';
       }
     } catch (e) {
@@ -1351,7 +1532,8 @@
         ${monthRaids.length ? `<div class="raid-list">${monthRaids.map(raidRow).join('')}</div>`
           : `<div class="empty">No hay raids programadas este mes.${leader ? ' Usa “Programar raid” para crear una.' : ''}</div>`}
       </div>
-      <div id="heatmapWrap"></div>`;
+      <div id="heatmapWrap"></div>
+      ${calendarSyncHtml()}`;
     const renderHeat = async () => {
       const wrap = $('#heatmapWrap');
       if (!wrap) return;
@@ -2512,6 +2694,441 @@
   }
 
   // =================================================================
+  //  FIABILIDAD DE ASISTENCIA
+  //  Cumplió = dijo "Voy" y vino (aunque llegara tarde). Bajó tarde = dejó
+  //  el "Voy" menos de 24 h antes. Solo cuentan raids completadas.
+  // =================================================================
+  const fiabClass = (v) => (v == null ? '' : v >= 90 ? 'fiab-hi' : v >= 70 ? 'fiab-mid' : 'fiab-lo');
+  function reliabilityHtml(r) {
+    r = r || {};
+    const total = (r.cumplio || 0) + (r.falto || 0) + (r.bajas_tarde || 0);
+    return `<div class="fiab">
+      <div class="fiab-big ${fiabClass(r.fiabilidad)}">${r.fiabilidad == null ? '—' : r.fiabilidad + '%'}</div>
+      <div>
+        <div><b>Fiabilidad</b> <span class="muted small">${total ? `cumplió ${r.cumplio || 0} de ${total} veces que dijo “Voy”` : 'todavía sin raids completadas'}</span></div>
+        <div class="fiab-parts small">
+          <span title="Dijo Voy y vino">✅ Cumplió ${r.cumplio || 0}</span>
+          <span title="Dijo Voy y llegó tarde (cuenta como cumplido)">⏰ Tarde ${r.tarde || 0}</span>
+          <span title="Dijo Voy y no vino">❌ Faltó ${r.falto || 0}</span>
+          <span title="Se bajó menos de 24 horas antes">🏃 Se bajó a última hora ${r.bajas_tarde || 0}</span>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // =================================================================
+  //  CALENDARIO QUE SE SINCRONIZA (enlace .ics personal)
+  // =================================================================
+  let calToken = null;
+  const calUrl = (t) => new URL(`cal/${t}.ics`, SITE_URL()).href;
+  function calendarSyncHtml() {
+    if (!calToken) {
+      return `<div class="panel" id="cal-sync">
+        <div class="panel-head"><h2>📆 Las raids en tu calendario</h2></div>
+        <p class="muted" style="margin-top:0">Agrega las raids del clan a Google Calendar o al calendario de tu celular <b>una sola vez</b>:
+          las raids nuevas, los cambios de hora y las cancelaciones aparecen solos. Cada raid muestra lo que respondiste (✅ / 🤔 / ❌).</p>
+        <button class="btn primary" data-action="cal-token">📆 Conectar mi calendario</button>
+      </div>`;
+    }
+    const url = calUrl(calToken);
+    const webcal = url.replace(/^https?:/, 'webcal:');
+    return `<div class="panel" id="cal-sync">
+      <div class="panel-head"><h2>📆 Las raids en tu calendario</h2><span class="badge st-completada">Enlace listo</span></div>
+      <div class="cal-sync-btns">
+        <a class="btn primary" href="https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcal)}" target="_blank" rel="noopener">📅 Agregar a Google Calendar</a>
+        <a class="btn" href="${esc(webcal)}">🍎 iPhone, Mac u Outlook</a>
+        <button class="btn" data-action="cal-copy">📋 Copiar enlace</button>
+      </div>
+      <ol class="steps small">
+        <li><b>Google Calendar</b>: toca el botón y luego <b>Agregar</b>. En el celular, Google lo muestra después de sincronizar (puede tardar unas horas la primera vez).</li>
+        <li><b>iPhone</b>: toca “iPhone, Mac u Outlook” y confirma <b>Suscribirse</b>.</li>
+        <li>Otros calendarios: copia el enlace y agrégalo como “calendario desde URL”.</li>
+      </ol>
+      <p class="muted small" style="margin:8px 0 0">🔒 El enlace es personal (muestra tus respuestas). Si lo compartiste por error,
+        <button class="linklike" data-action="cal-reset">genera uno nuevo</button> y el anterior deja de funcionar.${DEMO ? ' <b>En la demo el enlace no funciona.</b>' : ''}</p>
+    </div>`;
+  }
+  async function calendarAction(action) {
+    if (action === 'cal-copy') {
+      try { await navigator.clipboard.writeText(calUrl(calToken)); toast('Enlace copiado', 'ok'); } catch (_) { prompt('Copia el enlace:', calUrl(calToken)); }
+      return;
+    }
+    if (action === 'cal-reset' && !(await askConfirm('El enlace actual dejará de funcionar y tendrás que volver a agregar el calendario.', { title: '¿Generar un enlace nuevo?', ok: 'Generar' }))) return;
+    calToken = await api.myCalendarToken(action === 'cal-reset');
+    const box = $('#cal-sync');
+    if (box) box.outerHTML = calendarSyncHtml();
+    if (action === 'cal-reset') toast('Listo: enlace nuevo generado. Vuelve a agregarlo en tu calendario.', 'ok');
+  }
+
+  // =================================================================
+  //  POSTULACIONES AL CLAN
+  // =================================================================
+  const APP_DAYS = [['lun', 'Lun'], ['mar', 'Mar'], ['mie', 'Mié'], ['jue', 'Jue'], ['vie', 'Vie'], ['sab', 'Sáb'], ['dom', 'Dom']];
+  const APP_STATUS = { pendiente: { label: 'Pendiente', icon: '⏳' }, aceptada: { label: 'Aceptada', icon: '✅' }, rechazada: { label: 'Rechazada', icon: '❌' } };
+
+  // Formulario público (funciona sin iniciar sesión)
+  function renderApply() {
+    $('#topbar').hidden = !S.me;
+    const clan = esc(CFG.CLAN_NAME || 'el clan');
+    $('#view').innerHTML = `<div class="panel apply">
+      <h1 style="margin-bottom:4px">📝 Postula a ${clan}</h1>
+      <p class="muted" style="margin-top:0">Cuéntanos de tu personaje. Los líderes revisan cada postulación y te contactan por Discord.</p>
+      <form id="apply-form" class="form-grid" autocomplete="off">
+        <div class="field"><label for="ap-name">Nombre del personaje *</label><input id="ap-name" name="char_name" required maxlength="24"></div>
+        <div class="field"><label for="ap-surname">Apellido (WoW Forever)</label><input id="ap-surname" name="char_surname" maxlength="24"></div>
+        <div class="field"><label for="ap-class">Clase *</label><select id="ap-class" name="class" required>
+          <option value="">Elige…</option>${Object.keys(CLASSES).map((k) => `<option>${esc(k)}</option>`).join('')}</select></div>
+        <div class="field"><label for="ap-role">Rol *</label><select id="ap-role" name="role" required>
+          <option value="">Elige…</option>${Object.entries(ROLES).map(([k, r]) => `<option value="${k}">${r.icon} ${r.label}</option>`).join('')}</select></div>
+        <div class="field"><label for="ap-level">Nivel</label><input id="ap-level" name="level" type="number" min="1" max="100" inputmode="numeric"></div>
+        <div class="field"><label for="ap-discord">Tu usuario de Discord *</label><input id="ap-discord" name="discord" required maxlength="40" placeholder="ej. thrall_123"></div>
+        <div class="field full"><label>¿Qué días puedes jugar?</label>
+          <div class="day-picks">${APP_DAYS.map(([k, l]) => `<label class="day-pick"><input type="checkbox" name="days" value="${k}"><span>${l}</span></label>`).join('')}</div></div>
+        <div class="field full"><label for="ap-schedule">¿En qué horario?</label><input id="ap-schedule" name="schedule" maxlength="60" placeholder="ej. desde las 21:00 (hora de Chile)"></div>
+        <div class="field full"><label for="ap-exp">Experiencia en raids</label><textarea id="ap-exp" name="experience" rows="3" maxlength="1500" placeholder="¿Qué raids has hecho? ¿En qué expansión o servidor?"></textarea></div>
+        <div class="field full"><label for="ap-msg">¿Por qué quieres unirte?</label><textarea id="ap-msg" name="message" rows="3" maxlength="1500"></textarea></div>
+        <div class="hp" aria-hidden="true"><label>No llenar <input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <div class="field full"><button class="btn primary" type="submit">Enviar postulación</button>
+          <p class="form-error" id="ap-err" style="margin:8px 0 0"></p></div>
+      </form>
+      ${S.me ? '' : '<p class="muted small" style="margin:16px 0 0">¿Ya eres del clan? <a href="#/">Entra con Discord</a>.</p>'}
+    </div>`;
+    $('#apply-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const btn = e.target.querySelector('[type=submit]');
+      btn.disabled = true;
+      $('#ap-err').textContent = '';
+      const payload = Object.fromEntries([...fd.entries()].filter(([k]) => k !== 'days'));
+      payload.days = fd.getAll('days');
+      try {
+        const r = await api.submitApplication(payload);
+        if (r && r.error) throw new Error(r.error);
+        $('#view').innerHTML = `<div class="panel apply"><h1>🎉 ¡Postulación enviada!</h1>
+          <p>Gracias, <b>${esc(payload.char_name)}</b>. Los líderes la revisarán y te escribirán a <b>${esc(payload.discord)}</b> en Discord.</p>
+          <p class="muted small">Si cambias de usuario de Discord, avísale a algún miembro del clan.</p></div>`;
+      } catch (err) { $('#ap-err').textContent = '⚠️ ' + errMsg(err); btn.disabled = false; }
+    });
+  }
+
+  const appsUI = { tab: 'pendiente' };
+  async function viewApplications() {
+    if (!isLeader()) { location.hash = '#/inicio'; return; }
+    const [apps, comments, profiles] = await Promise.all([api.listApplications(), api.listAppComments(), api.listProfiles()]);
+    const pById = byId(profiles);
+    const count = (st) => apps.filter((a) => a.status === st).length;
+    const shown = apps.filter((a) => appsUI.tab === 'todas' || a.status === appsUI.tab)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const link = new URL('#/postular', SITE_URL()).href;
+    const card = (a) => {
+      const cm = comments.filter((c) => c.app_id === a.id).sort((x, y) => x.created_at.localeCompare(y.created_at));
+      const st = APP_STATUS[a.status];
+      return `<div class="app-card">
+        <div class="panel-head">
+          <div><span class="cls" style="--cls:${classColor(a.class)}"><b>${esc(a.char_name)}${a.char_surname ? ' ' + esc(a.char_surname) : ''}</b></span>
+            <span class="muted small">${esc(a.class)} · ${ROLES[a.role].icon} ${ROLES[a.role].label}${a.level ? ' · nivel ' + esc(a.level) : ''}</span></div>
+          <span class="badge${a.status === 'aceptada' ? ' st-completada' : a.status === 'pendiente' ? ' st-programada' : ''}">${st.icon} ${st.label}</span>
+        </div>
+        <div class="app-facts small">
+          <span>💬 Discord: <b>${esc(a.discord)}</b> <button class="linklike" data-action="app-copy" data-text="${esc(a.discord)}">copiar</button></span>
+          <span>🗓️ ${a.days && a.days.length ? APP_DAYS.filter(([k]) => a.days.includes(k)).map(([, l]) => l).join(', ') : 'sin días'}${a.schedule ? ' · ' + esc(a.schedule) : ''}</span>
+          <span class="muted">Llegó el ${esc(new Date(a.created_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+        </div>
+        ${a.experience ? `<p class="app-text"><b>Experiencia:</b> ${esc(a.experience)}</p>` : ''}
+        ${a.message ? `<p class="app-text"><b>Por qué quiere unirse:</b> ${esc(a.message)}</p>` : ''}
+        <div class="app-comments">
+          ${cm.map((c) => `<div class="app-comment"><b>${esc((pById[c.author] || {}).display_name || 'Líder')}</b>: ${esc(c.body)}
+            <span class="muted small">${esc(new Date(c.created_at).toLocaleDateString('es-CL'))}</span>
+            ${c.author === S.uid || S.me.role === 'admin' ? `<button class="linklike" data-action="app-uncomment" data-id="${esc(c.id)}" title="Borrar comentario">✕</button>` : ''}</div>`).join('')}
+          <div class="sr-add"><input class="app-cin" data-id="${esc(a.id)}" maxlength="1000" placeholder="Comentario para los líderes (solo lo ven ustedes)">
+            <button class="btn small" data-action="app-comment" data-id="${esc(a.id)}">Comentar</button></div>
+        </div>
+        <div class="btn-row" style="margin-top:10px">
+          ${a.status !== 'aceptada' ? `<button class="btn small primary" data-action="app-decide" data-id="${esc(a.id)}" data-st="aceptada">✅ Aceptar</button>` : ''}
+          ${a.status !== 'rechazada' ? `<button class="btn small danger" data-action="app-decide" data-id="${esc(a.id)}" data-st="rechazada">❌ Rechazar</button>` : ''}
+          ${a.status !== 'pendiente' ? `<button class="btn small" data-action="app-decide" data-id="${esc(a.id)}" data-st="pendiente">↩️ Volver a pendiente</button>` : ''}
+          ${S.me.role === 'admin' ? `<button class="btn small" data-action="app-del" data-id="${esc(a.id)}" title="Borrar postulación">🗑️</button>` : ''}
+        </div>
+      </div>`;
+    };
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>📝 Postulaciones</h2>
+          <div class="btn-row"><button class="btn small" data-action="app-copy" data-text="${esc(link)}">🔗 Copiar enlace para postular</button></div></div>
+        <p class="muted small" style="margin-top:0">Comparte el enlace en Discord, foros o con quien quiera unirse: no necesita cuenta.
+          Cada postulación nueva avisa en Discord y al celular de los líderes. Solo los líderes ven esta página.</p>
+        <div class="seg" role="tablist" aria-label="Filtrar postulaciones">
+          ${[['pendiente', `⏳ Pendientes (${count('pendiente')})`], ['aceptada', `✅ Aceptadas (${count('aceptada')})`], ['rechazada', `❌ Rechazadas (${count('rechazada')})`], ['todas', `Todas (${apps.length})`]]
+            .map(([k, l]) => `<button class="seg-btn${appsUI.tab === k ? ' active' : ''}" role="tab" aria-selected="${appsUI.tab === k}" data-action="app-tab" data-tab="${k}">${l}</button>`).join('')}
+        </div>
+        ${shown.length ? shown.map(card).join('') : `<div class="empty">${appsUI.tab === 'pendiente' ? 'No hay postulaciones pendientes. 🎉' : 'No hay postulaciones aquí.'}</div>`}
+      </div>`;
+    document.querySelectorAll('.app-cin').forEach((inp) => inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); const b = inp.nextElementSibling; if (b) b.click(); }
+    }));
+  }
+  // Muestra cuántas postulaciones pendientes hay en el menú (solo líderes)
+  async function refreshAppBadge() {
+    const a = $('#nav a[data-route="postulaciones"]');
+    if (!a) return;
+    a.hidden = !isLeader();
+    if (!isLeader()) return;
+    const n = (await api.listApplications().catch(() => [])).filter((x) => x.status === 'pendiente').length;
+    a.innerHTML = `📝 Postulaciones${n ? ` <span class="nav-count">${n}</span>` : ''}`;
+  }
+
+  async function appAction(action, el) {
+    switch (action) {
+      case 'app-tab': appsUI.tab = el.dataset.tab; return viewApplications();
+      case 'app-copy':
+        try { await navigator.clipboard.writeText(el.dataset.text); toast('Copiado', 'ok'); } catch (_) { prompt('Copia:', el.dataset.text); }
+        return;
+      case 'app-comment': {
+        const inp = document.querySelector(`.app-cin[data-id="${el.dataset.id}"]`);
+        const body = inp ? inp.value.trim() : '';
+        if (!body) return;
+        el.disabled = true;
+        await api.addAppComment(el.dataset.id, body);
+        pendingRefresh = false;
+        return viewApplications();
+      }
+      case 'app-uncomment':
+        await api.deleteAppComment(el.dataset.id);
+        return viewApplications();
+      case 'app-decide': {
+        const st = el.dataset.st;
+        const a = (await api.listApplications()).find((x) => x.id === el.dataset.id);
+        if (!a) return;
+        const nm = a.char_name + (a.char_surname ? ' ' + a.char_surname : '');
+        if (st === 'rechazada' && !(await askConfirm(`Se marcará la postulación de ${nm} como rechazada. Recuerda avisarle por Discord (${a.discord}).`, { title: '¿Rechazar la postulación?', ok: 'Rechazar' }))) return;
+        await api.decideApplication(a.id, st);
+        toast(st === 'aceptada' ? `✅ ${nm} aceptado. Escríbele por Discord: ${a.discord}` : st === 'rechazada' ? 'Postulación rechazada' : 'Volvió a pendiente', 'ok');
+        refreshAppBadge();
+        await viewApplications();
+        if (st === 'aceptada') offerDiscord('🎉 Dar la bienvenida en Discord', `🎉 ¡Damos la bienvenida a **${nm}** (${a.class}, ${ROLES[a.role].label}) a ${CFG.CLAN_NAME || 'la hermandad'}! Pásate por el Raid Planner para armar tu perfil: ${SITE_URL()}`);
+        return;
+      }
+      case 'app-del':
+        if (!(await askConfirm('Se borrará la postulación y sus comentarios. No se puede deshacer.', { title: '¿Borrar postulación?', ok: 'Borrar' }))) return;
+        await api.deleteApplication(el.dataset.id);
+        refreshAppBadge();
+        return viewApplications();
+      default:
+    }
+  }
+
+  // =================================================================
+  //  BANCO DEL CLAN
+  // =================================================================
+  const BANK_CATS = ['Materiales', 'Consumibles', 'Equipo', 'Recetas', 'Otros'];
+  const BANK_ST = { pendiente: { label: 'Pendiente', icon: '⏳' }, aprobado: { label: 'Aprobado', icon: '👍' }, entregado: { label: 'Entregado', icon: '📦' }, rechazado: { label: 'Rechazado', icon: '🚫' } };
+  const bankUI = { q: '', cat: '', reqTab: 'abiertos' };
+  const goldHtml = (g) => `<span class="gold-amt">${Number(g || 0).toLocaleString('es-CL')} <span class="coin">🪙</span></span>`;
+  const bankItemName = (x) => (x.item_id ? lootItemLink({ item_id: x.item_id, item_name: x.name || x.item_name, item_quality: x.item_quality, item_icon: x.item_icon })
+    : `<span>${esc(x.name || x.item_name)}</span>`);
+
+  async function viewBank() {
+    const [{ items, info, requests }, profiles] = await Promise.all([api.listBank(), api.listProfiles()]);
+    const pById = byId(profiles);
+    const leader = isLeader();
+    const q = norm(bankUI.q);
+    const list = items.filter((x) => (!bankUI.cat || x.category === bankUI.cat) && (!q || norm(x.name).includes(q)))
+      .sort((a, b) => BANK_CATS.indexOf(a.category) - BANK_CATS.indexOf(b.category) || a.name.localeCompare(b.name));
+    const open = requests.filter((r) => r.status === 'pendiente' || r.status === 'aprobado');
+    const reqs = (bankUI.reqTab === 'abiertos' ? open : bankUI.reqTab === 'mios' ? requests.filter((r) => r.user_id === S.uid) : requests)
+      .sort((a, b) => (a.status === 'pendiente' ? 0 : 1) - (b.status === 'pendiente' ? 0 : 1) || b.created_at.localeCompare(a.created_at));
+
+    const itemRow = (x) => `<tr class="${x.qty ? '' : 'bank-empty'}">
+      <td class="wrap">${bankItemName(x)}${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ''}</td>
+      <td class="muted small">${esc(x.category)}</td>
+      <td class="num">${leader ? `<div class="qty-ctl">
+          <button class="btn small" data-action="bank-qty" data-id="${esc(x.id)}" data-d="-1" aria-label="Quitar uno">−</button>
+          <b>${esc(x.qty)}</b>
+          <button class="btn small" data-action="bank-qty" data-id="${esc(x.id)}" data-d="1" aria-label="Agregar uno">+</button></div>` : `<b>${esc(x.qty)}</b>`}</td>
+      <td class="c">${x.qty ? `<button class="btn small" data-action="bank-ask" data-id="${esc(x.id)}">Pedir</button>` : '<span class="muted small">Agotado</span>'}</td>
+      ${leader ? `<td class="c nowrap"><button class="btn small" data-action="bank-edit" data-id="${esc(x.id)}" title="Editar">✏️</button>
+        <button class="btn small danger" data-action="bank-del" data-id="${esc(x.id)}" title="Borrar">✕</button></td>` : ''}
+    </tr>`;
+    const reqRow = (r) => {
+      const st = BANK_ST[r.status];
+      const mine = r.user_id === S.uid;
+      return `<div class="bank-req st-${r.status}">
+        <div class="bank-req-main">
+          <div>${bankItemName(r)} <b>× ${esc(r.qty)}</b></div>
+          <div class="muted small">${esc((pById[r.user_id] || {}).display_name || 'Jugador')} · ${esc(new Date(r.created_at).toLocaleDateString('es-CL'))}${r.reason ? ' · “' + esc(r.reason) + '”' : ''}</div>
+          ${r.leader_note ? `<div class="small">📝 ${esc(r.leader_note)}</div>` : ''}
+        </div>
+        <span class="badge${r.status === 'entregado' ? ' st-completada' : r.status === 'pendiente' ? ' st-programada' : ''}">${st.icon} ${st.label}</span>
+        <div class="btn-row">
+          ${leader && r.status === 'pendiente' ? `<button class="btn small" data-action="bank-req" data-id="${esc(r.id)}" data-st="aprobado">👍 Aprobar</button>` : ''}
+          ${leader && (r.status === 'pendiente' || r.status === 'aprobado') ? `<button class="btn small primary" data-action="bank-deliver" data-id="${esc(r.id)}">📦 Entregado</button>
+            <button class="btn small danger" data-action="bank-req" data-id="${esc(r.id)}" data-st="rechazado">🚫 Rechazar</button>` : ''}
+          ${mine && r.status === 'pendiente' ? `<button class="btn small" data-action="bank-cancel" data-id="${esc(r.id)}">Cancelar</button>` : ''}
+        </div>
+      </div>`;
+    };
+
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>🏦 Banco del clan</h2>
+          <div class="btn-row">
+            <span class="bank-gold" title="Oro del banco">${goldHtml(info.gold)}</span>
+            ${leader ? `<button class="btn small" data-action="bank-gold">✏️ Oro</button>
+              <button class="btn small primary" data-action="bank-new">+ Agregar ítem</button>` : ''}
+            <button class="btn small" data-action="bank-ask">🙋 Pedir algo</button>
+          </div></div>
+        <div class="bank-filters">
+          <input id="bank-q" placeholder="Buscar en el banco…" value="${esc(bankUI.q)}" autocomplete="off" aria-label="Buscar en el banco">
+          <select id="bank-cat" aria-label="Categoría"><option value="">Todas las categorías</option>
+            ${BANK_CATS.map((c) => `<option ${bankUI.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
+        </div>
+        ${list.length ? `<div class="table-wrap"><table class="bank-table">
+          <thead><tr><th>Ítem</th><th>Categoría</th><th class="num">Cantidad</th><th></th>${leader ? '<th></th>' : ''}</tr></thead>
+          <tbody>${list.map(itemRow).join('')}</tbody></table></div>`
+          : `<div class="empty">${items.length ? 'No hay ítems con ese filtro.' : `El banco está vacío.${leader ? ' Usa “Agregar ítem” para cargar lo que tiene el banco de la hermandad.' : ''}`}</div>`}
+        ${info.updated_at && info.updated_by ? `<p class="muted small" style="margin:8px 0 0">Oro actualizado por ${esc((pById[info.updated_by] || {}).display_name || 'un líder')} el ${esc(new Date(info.updated_at).toLocaleDateString('es-CL'))}.</p>` : ''}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>🙋 Pedidos</h2>
+          <div class="seg seg-sm" role="tablist" aria-label="Filtrar pedidos">
+            ${[['abiertos', `Abiertos (${open.length})`], ['mios', 'Míos'], ['todos', 'Todos']].map(([k, l]) =>
+              `<button class="seg-btn${bankUI.reqTab === k ? ' active' : ''}" role="tab" aria-selected="${bankUI.reqTab === k}" data-action="bank-tab" data-tab="${k}">${l}</button>`).join('')}
+          </div></div>
+        <p class="muted small" style="margin-top:0">Pide lo que necesites del banco. ${leader ? 'Al marcar “Entregado” se descuenta del inventario solo.' : 'Un líder lo aprueba y te avisa al celular (si activaste los avisos) cuando te lo entregue.'}</p>
+        ${reqs.length ? reqs.map(reqRow).join('') : '<div class="empty">No hay pedidos aquí.</div>'}
+      </div>`;
+    const qi = $('#bank-q');
+    qi.addEventListener('input', debounce(() => { bankUI.q = qi.value; viewBank().then(() => { const n = $('#bank-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }); }, 250));
+    $('#bank-cat').addEventListener('change', (e) => { bankUI.cat = e.target.value; viewBank(); });
+  }
+
+  function openBankItemForm(item) {
+    const x = item || { category: 'Materiales', qty: 1 };
+    openModal(`
+      <h2>${item ? '✏️ Editar ítem del banco' : '+ Agregar ítem al banco'}</h2>
+      <div class="form-grid">
+        <div class="field full"><label for="bk-link">Link de Wowhead o número del ítem (opcional)</label>
+          <input id="bk-link" name="link" value="${x.item_id ? esc(x.item_id) : ''}" placeholder="https://www.wowhead.com/forever/item=…" autocomplete="off">
+          <span class="muted small">Con el link se completan solos el nombre en español y el ícono.</span></div>
+        <div class="field full"><label for="bk-name">Nombre</label><input id="bk-name" name="name" value="${esc(x.name || '')}" maxlength="80" placeholder="ej. Lingote de torio"></div>
+        <div class="field"><label for="bk-qty">Cantidad</label><input id="bk-qty" name="qty" type="number" min="0" max="999999" value="${esc(x.qty)}" required></div>
+        <div class="field"><label for="bk-cat">Categoría</label><select id="bk-cat" name="category">${BANK_CATS.map((c) => `<option ${x.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+        <div class="field full"><label for="bk-note">Nota (opcional)</label><input id="bk-note" name="note" value="${esc(x.note || '')}" maxlength="140" placeholder="ej. reservado para Onyxia"></div>
+      </div>
+      <p class="muted small" id="bk-msg"></p>
+      <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button></div>`, async (fd) => {
+      const row = { id: item ? item.id : undefined, name: String(fd.get('name') || '').trim(), qty: Math.max(0, parseInt(fd.get('qty'), 10) || 0),
+        category: fd.get('category'), note: String(fd.get('note') || '').trim() || null,
+        item_id: item ? item.item_id : null, item_icon: item ? item.item_icon : null, item_quality: item ? item.item_quality : null };
+      const raw = String(fd.get('link') || '').trim();
+      const parsed = raw ? parseItemInput(raw) : null;
+      if (raw && !parsed) throw new Error('No reconozco ese link. Pega un link de Wowhead (con “item=”) o el número del ítem.');
+      if (parsed && parsed.id !== row.item_id) {
+        $('#bk-msg').textContent = 'Buscando el ítem…';
+        let it = null;
+        try { it = await api.lookupItem(parsed.id); } catch (_) { it = null; }
+        Object.assign(row, { item_id: parsed.id, item_icon: (it && it.icon) || null, item_quality: (it && it.quality) || null });
+        if (!row.name) row.name = (it && it.name) || parsed.slugName || '';
+      }
+      if (!parsed) Object.assign(row, { item_id: null, item_icon: null, item_quality: null });
+      if (!row.name) throw new Error('Escribe el nombre del ítem (o pega su link de Wowhead).');
+      await api.saveBankItem(row);
+      toast(item ? 'Ítem actualizado' : 'Ítem agregado al banco', 'ok');
+      viewBank();
+    });
+  }
+
+  async function openBankRequest(itemId) {
+    const { items } = await api.listBank();
+    const avail = items.filter((x) => x.qty > 0).sort((a, b) => a.name.localeCompare(b.name));
+    openModal(`
+      <h2>🙋 Pedir al banco</h2>
+      <div class="form-grid">
+        <div class="field full"><label for="rq-item">¿Qué necesitas?</label>
+          <select id="rq-item" name="item"><option value="">Otro (lo escribo abajo)</option>
+            ${avail.map((x) => `<option value="${esc(x.id)}" ${x.id === itemId ? 'selected' : ''}>${esc(x.name)} (hay ${esc(x.qty)})</option>`).join('')}</select></div>
+        <div class="field full" id="rq-free-wrap" ${itemId ? 'hidden' : ''}><label for="rq-free">Escribe qué necesitas</label>
+          <input id="rq-free" name="free" maxlength="80" placeholder="ej. Frasco de titanes"></div>
+        <div class="field"><label for="rq-qty">Cantidad</label><input id="rq-qty" name="qty" type="number" min="1" max="9999" value="1" required></div>
+        <div class="field full"><label for="rq-reason">¿Para qué? (opcional)</label><input id="rq-reason" name="reason" maxlength="140" placeholder="ej. resistencia al fuego para Onyxia"></div>
+      </div>
+      <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">Enviar pedido</button></div>`, async (fd) => {
+      const it = items.find((x) => x.id === fd.get('item'));
+      const name = it ? it.name : String(fd.get('free') || '').trim();
+      if (!name) throw new Error('Elige un ítem o escribe qué necesitas.');
+      const qty = Math.max(1, parseInt(fd.get('qty'), 10) || 1);
+      if (it && qty > it.qty) throw new Error(`En el banco solo hay ${it.qty}.`);
+      await api.createBankRequest({ bank_item_id: it ? it.id : null, item_name: name, item_id: it ? it.item_id : null,
+        item_icon: it ? it.item_icon : null, item_quality: it ? it.item_quality : null, qty, reason: String(fd.get('reason') || '').trim() || null });
+      toast('Pedido enviado a los líderes', 'ok');
+      bankUI.reqTab = 'mios';
+      viewBank();
+    });
+    const sel = $('#rq-item');
+    sel.addEventListener('change', () => { $('#rq-free-wrap').hidden = !!sel.value; });
+  }
+
+  async function bankAction(action, el) {
+    const id = el.dataset.id;
+    switch (action) {
+      case 'bank-tab': bankUI.reqTab = el.dataset.tab; return viewBank();
+      case 'bank-new': return openBankItemForm(null);
+      case 'bank-edit': return openBankItemForm((await api.listBank()).items.find((x) => x.id === id));
+      case 'bank-del':
+        if (!(await askConfirm('Se quitará este ítem del inventario del banco.', { title: '¿Borrar ítem?', ok: 'Borrar' }))) return;
+        await api.deleteBankItem(id); return viewBank();
+      case 'bank-qty': {
+        const it = (await api.listBank()).items.find((x) => x.id === id);
+        if (!it) return;
+        el.disabled = true;
+        await api.saveBankItem({ ...it, qty: Math.max(0, it.qty + parseInt(el.dataset.d, 10)) });
+        pendingRefresh = false;
+        return viewBank();
+      }
+      case 'bank-gold': {
+        const { info } = await api.listBank();
+        openModal(`<h2>🪙 Oro del banco</h2>
+          <div class="field"><label for="bk-gold">Oro (monedas de oro, sin plata ni cobre)</label>
+            <input id="bk-gold" name="gold" type="number" min="0" max="99999999" value="${esc(info.gold || 0)}" required></div>
+          <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cancelar</button>
+            <button type="submit" class="btn primary">Guardar</button></div>`, async (fd) => {
+          await api.setBankGold(Math.max(0, parseInt(fd.get('gold'), 10) || 0));
+          toast('Oro actualizado', 'ok');
+          viewBank();
+        });
+        return;
+      }
+      case 'bank-ask': return openBankRequest(id || null);
+      case 'bank-cancel':
+        if (!(await askConfirm('Se cancelará tu pedido.', { title: '¿Cancelar pedido?', ok: 'Cancelar pedido' }))) return;
+        await api.deleteBankRequest(id); return viewBank();
+      case 'bank-req': {
+        const st = el.dataset.st;
+        const save = async (note) => {
+          await api.updateBankRequest(id, { status: st, leader_note: note, decided_at: new Date().toISOString(), decided_by: S.uid });
+          toast(st === 'aprobado' ? 'Pedido aprobado' : 'Pedido rechazado', 'ok');
+          viewBank();
+        };
+        if (st !== 'rechazado') return save(null);
+        openModal(`<h2>🚫 Rechazar pedido</h2>
+          <div class="field"><label for="rq-note">¿Por qué? (opcional, el jugador lo verá)</label>
+            <input id="rq-note" name="note" maxlength="140" placeholder="ej. lo guardamos para la raid del sábado"></div>
+          <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Volver</button>
+            <button type="submit" class="btn danger">Rechazar</button></div>`, async (fd) => save(String(fd.get('note') || '').trim() || null));
+        return;
+      }
+      case 'bank-deliver':
+        await api.deliverBankRequest(id);
+        toast('📦 Entregado: se descontó del inventario', 'ok');
+        return viewBank();
+      default:
+    }
+  }
+
+  // =================================================================
   //  INSTALAR COMO APP (PWA)
   // =================================================================
   let deferredInstall = null;
@@ -3523,6 +4140,7 @@
       <div class="panel">
         <div class="panel-head"><h2>Estadísticas</h2></div>
         ${statsHtml(st)}
+        <div id="fiab-box" style="margin-top:12px"></div>
       </div>
 
       ${own ? `<div class="panel">
@@ -3587,6 +4205,10 @@
           : '<p class="muted">Sin ajustes manuales.</p>'}
       </div>`;
     if (own) renderPushPanel();
+    api.listReliability().then((rows) => {
+      const box = $('#fiab-box');
+      if (box) box.innerHTML = reliabilityHtml(rows.find((x) => x.user_id === id));
+    });
   }
 
   // =================================================================
@@ -3805,6 +4427,7 @@
     const mainOf = {};
     chars.forEach((c) => { if (c.is_main) mainOf[c.user_id] = c; });
     const sBy = Object.fromEntries(stats.map((s) => [s.user_id, s]));
+    (await api.listReliability()).forEach((r) => { sBy[r.user_id] = { ...(sBy[r.user_id] || {}), fiab: r.fiabilidad, fiabTot: r.cumplio + r.falto + r.bajas_tarde }; });
     const leader = isLeader();
     const admin = S.me.role === 'admin';
 
@@ -3814,6 +4437,7 @@
         case 'name': return norm(r.p.display_name);
         case 'char': return r.m ? norm(r.m.name) : '~';
         case 'pct': return r.s.asistencia_pct == null ? -1 : r.s.asistencia_pct;
+        case 'fiab': return r.s.fiab == null ? -1 : r.s.fiab;
         default: return r.s[k] || 0;
       }
     };
@@ -3837,7 +4461,7 @@
         <div class="table-wrap"><table class="players">
           <thead><tr>
             <th>#</th>${th('name', 'Jugador')}${th('char', 'Personaje principal')}<th>Rol</th>
-            ${th('score', 'Puntaje', 'num')}${dkpOn() ? th('dkp', 'DKP', 'num') : ''}${th('pct', '% Asist.', 'num')}
+            ${th('score', 'Puntaje', 'num')}${dkpOn() ? th('dkp', 'DKP', 'num') : ''}${th('pct', '% Asist.', 'num')}${th('fiab', 'Fiabilidad', 'num')}
             ${th('presente', '✅', 'num')}${th('tarde', '⏰', 'num')}${th('falta', '❌', 'num')}${th('justificado', '📝', 'num')}
             ${leader ? '<th class="c" title="WhatsApp habilitado">📱</th>' : ''}<th>Permiso</th>${leader ? '<th></th>' : ''}
           </tr></thead>
@@ -3850,6 +4474,7 @@
               <td class="num"><b class="${(s.score || 0) < 0 ? 'neg' : 'gold'}">${esc(s.score ?? 0)}</b></td>
               ${dkpOn() ? `<td class="num">${esc(s.dkp ?? s.score ?? 0)}</td>` : ''}
               <td class="num">${s.asistencia_pct == null ? '<span class="muted">—</span>' : esc(s.asistencia_pct) + '%'}</td>
+              <td class="num">${s.fiab == null ? '<span class="muted">—</span>' : `<span class="fiab-pill ${fiabClass(s.fiab)}" title="Cumplió lo que dijo en ${s.fiab}% de ${s.fiabTot} raids">${esc(s.fiab)}%</span>`}</td>
               <td class="num">${esc(s.presente ?? 0)}</td><td class="num">${esc(s.tarde ?? 0)}</td>
               <td class="num">${esc(s.falta ?? 0)}</td><td class="num">${esc(s.justificado ?? 0)}</td>
               ${leader ? `<td class="c">${hasWa.has(p.id) ? '<span class="req-yes" title="WhatsApp habilitado">✓</span>' : '<span class="muted" title="Sin WhatsApp">—</span>'}</td>` : ''}
@@ -4308,6 +4933,12 @@
           await api.deleteBisItem(bisUI.charId, el.dataset.slot);
           route();
           break;
+        case 'cal-token': case 'cal-copy': case 'cal-reset': await calendarAction(action); break;
+        case 'app-tab': case 'app-copy': case 'app-comment': case 'app-uncomment': case 'app-decide': case 'app-del':
+          await appAction(action, el); break;
+        case 'bank-tab': case 'bank-new': case 'bank-edit': case 'bank-del': case 'bank-qty': case 'bank-gold':
+        case 'bank-ask': case 'bank-cancel': case 'bank-req': case 'bank-deliver':
+          await bankAction(action, el); break;
         case 'push-on': await pushOn(el); break;
         case 'push-off': await pushOff(); break;
         case 'push-test': await pushTest(el); break;

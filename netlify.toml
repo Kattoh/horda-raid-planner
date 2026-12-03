@@ -2,3 +2,14 @@
 [build]
   publish = "raid-planner"
   command = ""
+
+# Calendario que se sincroniza: /cal/<token>.ics se pide a la función "armory" de Supabase.
+# La clave es la "anon" (pública, la misma de config.js): solo permite lo que la base de datos deja.
+[[redirects]]
+  from = "/cal/:token"
+  to = "https://ewseozbdzurcqyeqnodx.supabase.co/functions/v1/armory?ics=:token"
+  status = 200
+  force = true
+  [redirects.headers]
+    Authorization = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV3c2VvemJkenVyY3F5ZXFub2R4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyNDUwNzEsImV4cCI6MjExMTgyMTA3MX0.XwOz3sO5P6Cz4sTuc7PrLTbWIym2BrBAHn1DUS72gHQ"
+    apikey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV3c2VvemJkenVyY3F5ZXFub2R4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyNDUwNzEsImV4cCI6MjExMTgyMTA3MX0.XwOz3sO5P6Cz4sTuc7PrLTbWIym2BrBAHn1DUS72gHQ"

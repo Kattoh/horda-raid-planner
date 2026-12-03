@@ -430,7 +430,7 @@ async function getVapid() {
   return vapidCache;
 }
 
-const PUSH_PREF: Record<string, string | null> = { new: "want_new", remind: "want_remind", wait: "want_wait", test: null };
+const PUSH_PREF: Record<string, string | null> = { new: "want_new", remind: "want_remind", wait: "want_wait", test: null, leader: null, personal: null };
 
 async function pushFlush() {
   // Toma los avisos pendientes (marcarlos primero evita mandarlos dos veces)
@@ -486,6 +486,75 @@ async function pushFlush() {
   for (const ep of okSubs) await rest(`push_subs?endpoint=eq.${encodeURIComponent(ep)}`, { method: "PATCH", body: JSON.stringify({ last_ok_at: now }) });
   for (const row of fresh) await rest(`push_outbox?id=eq.${row.id}`, { method: "PATCH", body: JSON.stringify({ sent_count: counts[row.id] ?? 0 }) });
   return { messages: fresh.length, sent: Object.values(counts).reduce((a, b) => a + b, 0), removed: new Set(gone).size, errors };
+}
+
+// ---------------------------------------------------------------------
+//  Calendario que se sincroniza: un enlace .ics personal que Google
+//  Calendar, el iPhone u Outlook revisan solos cada cierto tiempo.
+//  Netlify lo publica en /cal/<token>.ics y lo reenvía aquí (GET).
+// ---------------------------------------------------------------------
+const icsEsc = (t: string) => String(t ?? "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+const icsDate = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+// Las líneas de más de 75 bytes se parten (regla del formato iCalendar)
+function icsFold(line: string) {
+  const bytes = new TextEncoder().encode(line);
+  if (bytes.length <= 75) return line;
+  const out: string[] = [];
+  let cur = "", len = 0;
+  for (const ch of line) {
+    const n = new TextEncoder().encode(ch).length;
+    if (len + n > (out.length ? 74 : 75)) { out.push(cur); cur = ""; len = 0; }
+    cur += ch; len += n;
+  }
+  out.push(cur);
+  return out.join("\r\n ");
+}
+const ICS_ANSWER: Record<string, string> = { voy: "✅ ", tal_vez: "🤔 ", no_puedo: "❌ " };
+const ICS_LABEL: Record<string, string> = { voy: "Voy", tal_vez: "Tal vez", no_puedo: "No puedo" };
+
+async function icsFeed(rawToken: string) {
+  const token = rawToken.replace(/\.ics$/i, "");
+  const plain = (body: string, status = 200) => new Response(body, { status, headers: { ...cors, "Content-Type": "text/plain; charset=utf-8" } });
+  if (!/^[a-f0-9]{16,40}$/.test(token)) return plain("Enlace de calendario no válido.", 404);
+  const tk = (await rest(`cal_tokens?token=eq.${token}&select=user_id`))?.[0];
+  if (!tk) return plain("Este enlace de calendario ya no existe. Genera uno nuevo en el Raid Planner (Calendario).", 404);
+  const from = new Date(Date.now() - 45 * 86400000).toISOString();
+  const to = new Date(Date.now() + 180 * 86400000).toISOString();
+  const raids: any[] = await rest(`raids?starts_at=gte.${encodeURIComponent(from)}&starts_at=lte.${encodeURIComponent(to)}&select=id,title,instance,starts_at,duration_min,status,notes&order=starts_at`) ?? [];
+  const mine: any[] = await rest(`signups?user_id=eq.${tk.user_id}&select=raid_id,status`) ?? [];
+  const ans = Object.fromEntries(mine.map((x) => [x.raid_id, x.status]));
+  const site = ((await rest("clan_settings?key=eq.site_url&select=value"))?.[0]?.value || "https://horda-de-aventura.netlify.app").replace(/\/$/, "");
+  const clan = ((await rest("clan_settings?key=eq.clan_name&select=value"))?.[0]?.value) || "Horda de aventura";
+  const now = icsDate(new Date());
+  const lines = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Raid Planner//ES", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    `X-WR-CALNAME:${icsEsc("Raids · " + clan)}`, "X-WR-TIMEZONE:UTC",
+    "REFRESH-INTERVAL;VALUE=DURATION:PT1H", "X-PUBLISHED-TTL:PT1H",
+  ];
+  for (const r of raids) {
+    const a = ans[r.id];
+    const start = new Date(r.starts_at);
+    const end = new Date(start.getTime() + (r.duration_min || 180) * 60000);
+    const desc = [
+      a ? `Tu respuesta: ${ICS_LABEL[a]}` : "Todavía no respondes si vas.",
+      r.instance ? `Instancia: ${r.instance}` : "",
+      r.notes ? `Notas: ${r.notes}` : "",
+      `Inscríbete o cambia tu respuesta: ${site}/#/raid/${r.id}`,
+    ].filter(Boolean).join("\n");
+    lines.push("BEGIN:VEVENT", `UID:raid-${r.id}@raidplanner`, `DTSTAMP:${now}`,
+      `DTSTART:${icsDate(start)}`, `DTEND:${icsDate(end)}`,
+      `SUMMARY:${icsEsc((r.status === "cancelada" ? "❌ CANCELADA: " : (ICS_ANSWER[a] ?? "")) + r.title)}`,
+      `DESCRIPTION:${icsEsc(desc)}`, `URL:${site}/#/raid/${r.id}`,
+      r.instance ? `LOCATION:${icsEsc("WoW Forever – " + r.instance)}` : "LOCATION:WoW Forever",
+      `STATUS:${r.status === "cancelada" ? "CANCELLED" : "CONFIRMED"}`,
+      ...(r.status === "programada" && a === "voy" ? ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEsc(r.title)}`, "TRIGGER:-PT30M", "END:VALARM"] : []),
+      "END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return new Response(lines.map(icsFold).join("\r\n") + "\r\n", {
+    headers: { ...cors, "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "public, max-age=900",
+      "Content-Disposition": 'inline; filename="raids.ics"' },
+  });
 }
 
 // ---------------------------------------------------------------------
@@ -551,6 +620,15 @@ async function itemTooltip(id: number, region: string) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  // Calendario .ics (lo piden Google Calendar, el iPhone, Outlook…)
+  if (req.method === "GET") {
+    const ics = new URL(req.url).searchParams.get("ics");
+    if (ics) {
+      try { return await icsFeed(ics); } catch (e) {
+        return new Response("No se pudo armar el calendario: " + String(e), { status: 500, headers: cors });
+      }
+    }
+  }
   try {
     const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names, push_key, push_flush } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
