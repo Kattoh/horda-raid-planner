@@ -101,6 +101,83 @@ const WOWTBC_SLOTS: Record<string, string> = {
   "trinket 2": "trinket2", weapon: "main", "off hand": "off", ranged: "ranged",
 };
 const wowtbcCache = new Map<string, { at: number; data: unknown }>();
+// Todos los ítems vistos en wowtbc.gg (para el tooltip de ítems propios de Forever)
+const wowtbcGear = new Map<number, any>();
+let wowtbcIndexedAt = 0;
+const WOWTBC_ALL = ["affliction-warlock", "arcane-mage", "arms-warrior", "assassination-rogue", "balance-druid", "beast-mastery-hunter",
+  "combat-rogue", "demonology-warlock", "destruction-warlock", "discipline-priest", "elemental-shaman", "enhancement-shaman",
+  "feral-dps-druid", "feral-tank-druid", "fire-mage", "frost-mage", "fury-warrior", "holy-paladin", "holy-priest",
+  "marksmanship-hunter", "protection-paladin", "protection-warrior", "restoration-druid", "restoration-shaman",
+  "retribution-paladin", "shadow-priest", "shockadin-paladin", "subtlety-rogue", "survival-hunter", "survival-melee-hunter"];
+async function wowtbcFind(id: number) {
+  if (wowtbcGear.has(id)) return wowtbcGear.get(id);
+  if (Date.now() - wowtbcIndexedAt < 6 * 3600 * 1000) return null;   // ya se revisaron todas hace poco
+  wowtbcIndexedAt = Date.now();
+  const queue = WOWTBC_ALL.filter((sl) => !wowtbcCache.has(sl));
+  await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
+    while (queue.length) { const sl = queue.shift()!; try { await wowtbcList(sl); } catch (_) { /* siguiente */ } }
+  }));
+  return wowtbcGear.get(id) ?? null;
+}
+
+// Ficha armada con los datos de wowtbc.gg (en inglés allá; aquí se traduce lo principal)
+const TT_SLOT: Record<string, string> = { head: "Cabeza", neck: "Cuello", shoulder: "Hombros", back: "Espalda", chest: "Pecho",
+  wrist: "Muñecas", hands: "Manos", waist: "Cintura", legs: "Piernas", feet: "Pies", finger: "Dedo", trinket: "Abalorio",
+  "main hand": "Mano principal", "off hand": "Mano secundaria", "one-hand": "Una mano", "two-hand": "Dos manos", ranged: "A distancia",
+  thrown: "Arrojadiza", relic: "Reliquia" };
+const TT_TYPE: Record<string, string> = { cloth: "Tela", leather: "Cuero", mail: "Malla", plate: "Placas", shield: "Escudo", axe: "Hacha",
+  bow: "Arco", crossbow: "Ballesta", dagger: "Daga", "fist weapon": "Arma de puño", gun: "Arma de fuego", mace: "Maza", staff: "Bastón",
+  sword: "Espada", thrown: "Arrojadiza", wand: "Varita", polearm: "Arma de asta" };
+const TT_PRIMARY: Record<string, string> = { strength: "Fuerza", agility: "Agilidad", stamina: "Aguante", intellect: "Intelecto",
+  spirit: "Espíritu", fire_resistance: "resistencia a Fuego", frost_resistance: "resistencia a Escarcha",
+  nature_resistance: "resistencia a Naturaleza", shadow_resistance: "resistencia a Sombras", arcane_resistance: "resistencia a Arcano" };
+const TT_SECONDARY: Record<string, (v: number) => string> = {
+  hit: (v) => `Mejora tu probabilidad de acertar un ${v}%.`,
+  crit: (v) => `Mejora tu probabilidad de conseguir un golpe crítico un ${v}%.`,
+  attack_power: (v) => `+${v} p. de poder de ataque.`,
+  ranged_attack_power: (v) => `+${v} p. de poder de ataque a distancia.`,
+  spell_power: (v) => `Aumenta el daño y la sanación de hechizos hasta ${v} p.`,
+  spell_damage: (v) => `Aumenta el daño de hechizos hasta ${v} p.`,
+  spell_healing: (v) => `Aumenta la sanación de hechizos hasta ${v} p.`,
+  mp5: (v) => `Restaura ${v} p. de maná cada 5 s.`,
+  hp5: (v) => `Restaura ${v} p. de salud cada 5 s.`,
+  defense: (v) => `Defensa aumentada +${v}.`,
+  dodge: (v) => `Aumenta tu probabilidad de esquivar un ${v}%.`,
+  parry: (v) => `Aumenta tu probabilidad de parar un ${v}%.`,
+  block_rating: (v) => `Aumenta tu probabilidad de bloquear un ${v}%.`,
+  block_value: (v) => `Aumenta el valor de bloqueo de tu escudo ${v} p.`,
+  spell_penetration: (v) => `Reduce las resistencias mágicas de tus objetivos ${v} p.`,
+  fire_damage: (v) => `Aumenta el daño de Fuego hasta ${v} p.`, frost_damage: (v) => `Aumenta el daño de Escarcha hasta ${v} p.`,
+  shadow_damage: (v) => `Aumenta el daño de Sombras hasta ${v} p.`, nature_damage: (v) => `Aumenta el daño de Naturaleza hasta ${v} p.`,
+  arcane_damage: (v) => `Aumenta el daño Arcano hasta ${v} p.`, holy_damage: (v) => `Aumenta el daño Sagrado hasta ${v} p.`,
+};
+function wowtbcTooltip(id: number, g: any) {
+  const lines: { l: string; r?: string; c?: string }[] = [];
+  const add = (l?: string | null, c?: string, r?: string) => { if (l) lines.push({ l, ...(r ? { r } : {}), ...(c ? { c } : {}) }); };
+  add(g.bind === "bop" ? "Se liga al recogerlo" : g.bind === "boe" ? "Se liga al equiparlo" : null);
+  if (g.unique || g.other_stats?.unique_equipped) add("Único");
+  add(TT_SLOT[g.slot] ?? g.slot, undefined, TT_TYPE[g.type] ?? (g.type && g.type !== "None" ? g.type : undefined));
+  const sp = g.special_stats ?? {};
+  if (sp.weapon_damage) add(String(sp.weapon_damage).replace(/Damage/i, "p. de daño"), undefined, sp.weapon_speed ? `Velocidad ${Number(sp.weapon_speed).toFixed(2)}` : undefined);
+  if (sp.weapon_dps) add(`(${sp.weapon_dps} p. de daño por segundo)`);
+  if (sp.armor) add(`${sp.armor} p. de armadura`);
+  if (sp.block) add(`${sp.block} bloqueo`);
+  for (const [k, v] of Object.entries<any>(g.primary_stats ?? {})) add(`+${v} ${TT_PRIMARY[k] ?? k}`, k.endsWith("resistance") ? "rgb(0,255,0)" : undefined);
+  for (const [k, v] of Object.entries<any>(g.secondary_stats ?? {})) {
+    if (k === "crit_text") continue;
+    const txt = typeof v === "string" ? v : (TT_SECONDARY[k] ? TT_SECONDARY[k](v) : `+${v} ${k.replace(/_/g, " ")}`);
+    const pre = /^use/.test(k) ? "Uso: " : /^onhit/.test(k) ? "Probabilidad al acertar: " : "Equipar: ";
+    add(/^(Equip|Use|Chance on hit)/i.test(txt) ? txt : pre + txt, "#1eff00");
+  }
+  const o = g.other_stats ?? {};
+  if (o.classes) add(`Clases: ${o.classes}`);
+  if (o.min_level) add(`Necesitas ser de nivel ${o.min_level}`);
+  if (o.requirement) add(`Requiere ${o.requirement}`);
+  if (g.set) add(`Conjunto: ${g.set}`, "#ffd100");
+  if (g.source) add(`📍 ${g.source}${g.source_type && g.source_type !== g.source ? " · " + g.source_type : ""}`, "#9d9d9d");
+  add("Datos de wowtbc.gg", "#6b6b8f");
+  return { id, name: g.name, quality: g.rarity ? String(g.rarity).toUpperCase() : null, level: g.ilvl ? `Nivel de objeto ${g.ilvl}` : null, lines, source: "wowtbc" };
+}
 
 async function wowtbcList(slug: string) {
   if (!/^[a-z-]{3,40}$/.test(slug)) return { error: "Especialización no válida." };
@@ -112,6 +189,7 @@ async function wowtbcList(slug: string) {
   if (!r.ok) return { error: `wowtbc.gg no respondió (${r.status}). Inténtalo más tarde.` };
   const pc = (await r.json())?.result?.pageContext ?? {};
   const info = new Map<number, any>((pc.gearData ?? []).map((g: any) => [g.id, g]));
+  info.forEach((g, gid) => wowtbcGear.set(gid, g));
   const phases: { key: string; label: string; slots: Record<string, unknown[]> }[] = [];
   for (const [key, v] of Object.entries<any>(pc.bisList ?? {})) {
     if (!v || typeof v !== "object" || !v.gear) continue;
@@ -149,7 +227,13 @@ async function itemTooltip(id: number, region: string) {
   if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return hit.data;
   const token = await getToken();
   const item = await getJson(`https://${region}.api.blizzard.com/data/wow/item/${id}?namespace=static-forever-${region}&locale=es_MX`, token);
-  if (item._status) return { id, error: "Blizzard no tiene la ficha de este ítem.", status: item._status };
+  if (item._status) {
+    // Ítems propios de Warcraft Forever: se arma la ficha con los datos de wowtbc.gg
+    const g = item._status === 404 ? await wowtbcFind(id) : null;
+    const data = g ? wowtbcTooltip(id, g) : { id, error: "No hay ficha disponible para este ítem.", status: item._status };
+    if (g || item._status === 404) tooltipCache.set(key, { at: Date.now(), data });
+    return data;
+  }
   const p = item.preview_item ?? {};
   const lines: { l: string; r?: string; c?: string }[] = [];
   const add = (l?: string | null, c?: string | null, r?: string | null) => { if (l) lines.push({ l, ...(r ? { r } : {}), ...(c ? { c } : {}) }); };
