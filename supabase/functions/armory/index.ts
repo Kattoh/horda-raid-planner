@@ -353,6 +353,43 @@ async function wowheadList(path: string) {
 }
 
 // ---------------------------------------------------------------------
+//  Nombres de ítems en español e inglés (Blizzard). Para mostrar los
+//  ítems en el idioma que prefiera cada jugador. Se guardan en memoria.
+// ---------------------------------------------------------------------
+const nameCache = new Map<number, { es: string | null; en: string | null }>();
+const pickNames = (n: any) => (typeof n === "object" && n
+  ? { es: n.es_MX ?? n.es_ES ?? null, en: n.en_US ?? n.en_GB ?? null }
+  : { es: null, en: null });
+
+async function itemNames(list: unknown[], region: string) {
+  const ids = [...new Set(list.map((x) => parseInt(String(x), 10)).filter((x) => x > 0))].slice(0, 400);
+  const missing = ids.filter((id) => !nameCache.has(id));
+  if (missing.length) {
+    const token = await getToken();
+    for (let i = 0; i < missing.length; i += 100) {
+      const chunk = missing.slice(i, i + 100);
+      const r = await getJson(`https://${region}.api.blizzard.com/data/wow/search/item?namespace=static-forever-${region}&id=${chunk.join("||")}&_pageSize=100&orderby=id`, token);
+      if (Array.isArray(r.results)) {
+        for (const x of r.results) if (x.data?.id) nameCache.set(x.data.id, pickNames(x.data.name));
+      } else {
+        // Si la búsqueda falla, ítem por ítem (sin "locale" Blizzard trae todos los idiomas)
+        const queue = [...chunk];
+        await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
+          while (queue.length) {
+            const id = queue.shift()!;
+            const it = await getJson(`https://${region}.api.blizzard.com/data/wow/item/${id}?namespace=static-forever-${region}`, token);
+            if (!it._status) nameCache.set(id, pickNames(it.name));
+          }
+        }));
+      }
+      // Los que Blizzard no tiene (propios de Forever): sin traducción
+      for (const id of chunk) if (!nameCache.has(id)) nameCache.set(id, { es: null, en: wowtbcGear.get(id)?.name ?? null });
+    }
+  }
+  return { names: Object.fromEntries(ids.map((id) => [id, nameCache.get(id)])) };
+}
+
+// ---------------------------------------------------------------------
 //  Tooltip: convierte la "vista previa" del ítem de Blizzard en líneas
 //  { l: texto izquierda, r: texto derecha, c: color } listas para mostrar.
 //  Se guarda 1 día en memoria.
@@ -416,7 +453,7 @@ async function itemTooltip(id: number, region: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip } = await req.json();
+    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
 
     if (sync) return json(await syncAll(region));
@@ -436,6 +473,9 @@ Deno.serve(async (req) => {
 
     // Ficha del ítem para el tooltip de la web (como en el juego, en español)
     if (tooltip) return json(await itemTooltip(parseInt(String(tooltip), 10), region));
+
+    // Nombres de varios ítems en español e inglés
+    if (Array.isArray(names)) return json(await itemNames(names, region));
 
     // Listas BiS de Warcraft Forever publicadas en wowtbc.gg (por especialización)
     if (wowtbc) return json(await wowtbcList(String(wowtbc)));
