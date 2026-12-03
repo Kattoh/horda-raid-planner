@@ -36,6 +36,24 @@
     { id: 'hyjal',  name: 'Cima Hyjal',              en: 'Hyjal Summit',  size: 20, icon: '🌳' },
     { id: 'ony',    name: 'Guarida de Onyxia',       en: "Onyxia's Lair", size: 40, icon: '🐉', attune: 'ony' },
   ];
+  // Jefes de cada raid. Blizzard aún no publica los nombres (abren el 9 de dic.):
+  // el admin los escribe en Ajustes; mientras tanto se usan "Jefe 1, Jefe 2…".
+  const numbered = (n) => Array.from({ length: n }, (_, i) => `Jefe ${i + 1}`);
+  const DEFAULT_BOSSES = { tumulo: numbered(8), hyjal: numbered(13), ony: ['Onyxia'] };
+  const bossesOf = (raidId) => {
+    try {
+      const b = JSON.parse((S.settings && S.settings.bosses) || '{}')[raidId];
+      if (Array.isArray(b) && b.length) return b;
+    } catch (_) { /* ajuste mal escrito: se usan los de siempre */ }
+    return DEFAULT_BOSSES[raidId] || [];
+  };
+  // Reinicio semanal de las raids (servidores de América: martes 15:00 UTC)
+  const lastReset = (now = new Date()) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 15));
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() - 2 + 7) % 7));
+    if (d > now) d.setUTCDate(d.getUTCDate() - 7);
+    return d;
+  };
   const raidByName = (name) => FOREVER_RAIDS.find((x) => norm(x.name) === norm(name) || norm(x.en) === norm(name)) || null;
   // Lista sugerida de instancias (se puede escribir cualquier otra)
   const INSTANCES = FOREVER_RAIDS.map((x) => x.name);
@@ -287,6 +305,7 @@
       { user_id: 'u3', slots: ['5-noche', '6-noche', '7-tarde'], note: 'Los viernes llego 21:30', updated_at: new Date().toISOString() },
       { user_id: 'u4', slots: ['6-noche', '6-trasnoche', '5-noche'], note: '', updated_at: new Date().toISOString() }];
     if (!Array.isArray(d.bis)) d.bis = []; // listas BiS
+    if (!Array.isArray(d.boss_kills)) d.boss_kills = []; // jefes derrotados
     if (!Array.isArray(d.contacts)) d.contacts = [{ user_id: 'u3', whatsapp: '56911111111' }]; // WhatsApp de ejemplo
     const save =() => { try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (_) { /* sin almacenamiento */ } };
     const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -494,6 +513,14 @@
         const me = d.profiles.find((x) => x.id === d.currentUserId);
         if (!me || me.role !== 'admin') throw new Error('No tienes permiso para hacer eso.');
         d.settings[key] = value; save();
+      },
+      // ----- Jefes derrotados -----
+      async listBossKills(raidId) { return clone(d.boss_kills.filter((x) => !raidId || x.raid_id === raidId)); },
+      async setBossKill(raidId, instance, boss, killed) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.boss_kills = d.boss_kills.filter((x) => !(x.raid_id === raidId && x.boss === boss));
+        if (killed) d.boss_kills.push({ raid_id: raidId, instance, boss, killed_at: new Date().toISOString(), marked_by: d.currentUserId });
+        save();
       },
       // ----- Botín -----
       async listLoot({ raidId, userId } = {}) {
@@ -716,6 +743,17 @@
       async saveSetting(key, value) {
         must(await sb.from('clan_settings').upsert(
           { key, value, is_public: key !== 'discord_webhook', updated_at: new Date().toISOString() }, { onConflict: 'key' }));
+      },
+      // ----- Jefes derrotados -----
+      async listBossKills(raidId) {
+        let q = sb.from('boss_kills').select('*');
+        if (raidId) q = q.eq('raid_id', raidId);
+        const { data, error } = await q;
+        return error ? [] : data;   // si falta la migración, sin jefes
+      },
+      async setBossKill(raidId, instance, boss, killed) {
+        if (killed) must(await sb.from('boss_kills').upsert({ raid_id: raidId, instance, boss }, { onConflict: 'raid_id,boss' }));
+        else must(await sb.from('boss_kills').delete().eq('raid_id', raidId).eq('boss', boss));
       },
       // ----- Botín -----
       async listLoot({ raidId, userId } = {}) {
@@ -1232,9 +1270,9 @@
 
   // ---------- Detalle de raid ----------
   async function viewRaid(id) {
-    const [r, profiles, chars, signups, cores, attendance, bisItems, loot] = await Promise.all([
+    const [r, profiles, chars, signups, cores, attendance, bisItems, loot, kills] = await Promise.all([
       api.getRaid(id), api.listProfiles(), api.listCharacters(), api.listSignups(id), api.listCores(), api.listAttendance(id),
-      api.listBis(), api.listLoot({ raidId: id })]);
+      api.listBis(), api.listLoot({ raidId: id }), api.listBossKills(id)]);
     if (!r) {
       $('#view').innerHTML = `<div class="panel"><h2>Raid no encontrada</h2><a href="#/calendario">Volver al calendario</a></div>`;
       return;
@@ -1343,6 +1381,7 @@
           const missing = going.map(charOf).filter((c) => c && !reqOf(c).attune.includes(att.id));
           return missing.length ? `<div class="warnings" style="margin-bottom:12px">⚠️ Sin “${esc(att.label)}” (según su perfil): ${missing.map((c) => esc(fullName(c))).join(', ')}</div>` : '';
         })()}
+        ${compositionHtml(going.map(charOf).filter(Boolean), size, r.instance)}
         <div class="roles-grid">${roleGroup('tanque')}${roleGroup('sanador')}${roleGroup('dps')}</div>
         <div class="roles-grid" style="margin-top:14px">
           ${waiting.length ? `<div class="role-col waitlist"><h3>⏳ Lista de espera (${waiting.length})</h3>
@@ -1358,10 +1397,90 @@
         </div>
       </div>
 
+      ${bossPanelHtml(r, kills, leader)}
       ${raidBisHtml(r, { participants: [...going, ...waiting].map(charOf).filter(Boolean), bisItems, leader })}
       ${raidLootHtml(r, { loot, leader, cById, pById })}
       ${leader ? waRaidPanel(r, { signups, members, attendance, core, pById, cById, mainByUser }) : ''}
       ${attendanceHtml(r, { leader, signups, members, attendance, profiles, pById, cById, mainByUser })}`;
+  }
+
+  // ---------- Revisión de composición (inscritos que van) ----------
+  const RAID_UTILS = [
+    { cls: ['Sacerdote'], txt: 'Palabra de poder: entereza' },
+    { cls: ['Mago'], txt: 'Intelecto Arcano y Eliminar maldición' },
+    { cls: ['Druida'], txt: 'Marca de lo Salvaje y Renacer (resurrección en combate)' },
+    { cls: ['Guerrero'], txt: 'Grito de batalla y Hender armadura' },
+    { cls: ['Brujo'], txt: 'Ritual de invocación y Piedra de alma' },
+    { cls: ['Chamán', 'Paladín'], txt: 'Tótems (chamán) o Bendiciones (paladín)' },
+  ];
+  const INSTANCE_UTILS = {
+    ony: [{ cls: ['Chamán', 'Sacerdote'], txt: 'Contra el miedo de la fase 3: Tótem de tremor o Protección contra el miedo' }],
+  };
+  function compositionHtml(chars, size, instance) {
+    const fr = raidByName(instance);
+    const t = targetComp(size);
+    const n = { tanque: 0, sanador: 0, dps: 0 }, byClass = {};
+    chars.forEach((c) => { n[c.role]++; byClass[c.class] = (byClass[c.class] || 0) + 1; });
+    const roleBox = (k) => {
+      const ok = n[k] >= t[k];
+      return `<div class="comp-role${ok ? ' ok' : ''}"><span>${ROLES[k].icon} ${ROLES[k].label}</span>
+        <b>${n[k]}/${t[k]}</b>${ok ? '<span class="comp-ok">✓</span>' : `<span class="comp-miss">faltan ${t[k] - n[k]}</span>`}</div>`;
+    };
+    const utils = [...RAID_UTILS, ...((fr && INSTANCE_UTILS[fr.id]) || [])];
+    const missing = utils.filter((u) => !u.cls.some((x) => byClass[x]));
+    return `<div class="comp">
+      <div class="comp-roles">${['tanque', 'sanador', 'dps'].map(roleBox).join('')}</div>
+      <div class="comp-classes">${Object.keys(CLASSES).map((k) => `<span class="comp-cls${byClass[k] ? '' : ' none'}" style="--cls:${classColor(k)}" title="${esc(k)}: ${byClass[k] || 0}">${esc(k)} <b>${byClass[k] || 0}</b></span>`).join('')}</div>
+      ${chars.length ? (missing.length
+        ? `<div class="warnings comp-warn">⚠️ Falta para la raid:<ul>${missing.map((u) => `<li><b>${esc(u.cls.join(' o '))}</b>: ${esc(u.txt)}</li>`).join('')}</ul></div>`
+        : '<div class="ok-note">✓ Están todas las clases clave (buffs y utilidades).</div>') : ''}
+      <p class="muted small" style="margin:6px 0 0">Objetivo para ${size}: ${t.tanque} tanques, ${t.sanador} sanadores y ${t.dps} DPS (orientativo). Solo cuenta a quienes van, no la lista de espera.</p>
+    </div>`;
+  }
+
+  // ---------- Jefes de la raid ----------
+  function bossPanelHtml(r, kills, leader) {
+    const fr = raidByName(r.instance);
+    if (!fr) return '';
+    const bosses = bossesOf(fr.id);
+    const killed = Object.fromEntries(kills.map((k) => [k.boss, k]));
+    const done = bosses.filter((b) => killed[b]).length;
+    return `<div class="panel">
+      <div class="panel-head"><h2>⚔️ Jefes (${done}/${bosses.length})</h2>
+        <div class="bis-bar boss-bar" title="${done} de ${bosses.length}"><div style="width:${bosses.length ? Math.round((100 * done) / bosses.length) : 0}%"></div></div></div>
+      <div class="boss-list">${bosses.map((b) => {
+        const k = killed[b];
+        const tip = k ? `Derrotado el ${new Date(k.killed_at).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}` : 'Sin derrotar';
+        return leader
+          ? `<button class="boss-chip${k ? ' killed' : ''}" data-action="boss-kill" data-id="${esc(r.id)}" data-inst="${esc(fr.id)}" data-boss="${esc(b)}" aria-pressed="${!!k}" title="${esc(tip)}">${k ? '☠️' : '⬜'} ${esc(b)}</button>`
+          : `<span class="boss-chip${k ? ' killed' : ''}" title="${esc(tip)}">${k ? '☠️' : '⬜'} ${esc(b)}</span>`;
+      }).join('')}</div>
+      <p class="muted small" style="margin:8px 0 0">${leader ? 'Toca un jefe para marcarlo como derrotado (o desmarcarlo). ' : ''}El avance de la semana se ve en Inicio.${S.me.role === 'admin' && /^Jefe \d+$/.test(bosses[0] || '') ? ' Los nombres de los jefes se cambian en <a href="#/ajustes">Ajustes</a>.' : ''}</p>
+    </div>`;
+  }
+
+  // ---------- Progreso del clan (Inicio) ----------
+  function progressHtml(kills) {
+    const reset = lastReset();
+    const rows = FOREVER_RAIDS.map((fr) => {
+      const bosses = bossesOf(fr.id);
+      const mine = kills.filter((k) => k.instance === fr.id);
+      const week = new Set(mine.filter((k) => new Date(k.killed_at) >= reset).map((k) => k.boss));
+      const first = {};
+      mine.forEach((k) => { if (!first[k.boss] || k.killed_at < first[k.boss]) first[k.boss] = k.killed_at; });
+      const ever = bosses.filter((b) => first[b]).length;
+      const wk = bosses.filter((b) => week.has(b)).length;
+      return `<div class="prog-raid">
+        <div class="prog-head"><span>${fr.icon} <b>${esc(fr.name)}</b></span><span class="muted small">Esta semana ${wk}/${bosses.length} · Mejor avance ${ever}/${bosses.length}</span></div>
+        <div class="bis-bar boss-bar" title="Esta semana: ${wk} de ${bosses.length}"><div style="width:${bosses.length ? Math.round((100 * wk) / bosses.length) : 0}%"></div></div>
+        <div class="boss-list small">${bosses.map((b) => `<span class="boss-chip${week.has(b) ? ' killed' : first[b] ? ' once' : ''}"
+          title="${first[b] ? 'Primera vez: ' + esc(new Date(first[b]).toLocaleDateString('es-CL')) + (week.has(b) ? ' · derrotado esta semana' : '') : 'Nunca derrotado'}">${week.has(b) ? '☠️' : first[b] ? '✓' : '⬜'} ${esc(b)}</span>`).join('')}</div>
+      </div>`;
+    }).join('');
+    return `<div class="panel"><div class="panel-head"><h2>🏆 Progreso del clan</h2>
+        <span class="muted small" title="Las raids se reinician cada martes">Desde el reinicio del ${esc(reset.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'short' }))}</span></div>
+      ${rows}
+      <p class="muted small" style="margin:6px 0 0">☠️ derrotado esta semana · ✓ derrotado alguna vez · ⬜ nunca. Los líderes los marcan en la página de cada raid.</p></div>`;
   }
 
   function waRaidPanel(r, ctx) {
@@ -2216,6 +2335,16 @@
           Se ve en la página <a href="#/botin">Botín</a>, en el ranking de Jugadores y en cada perfil.</p>
         <p class="muted small">Las reservas suaves siguen funcionando igual; puedes usar las dos cosas o solo una.</p>
         <button class="btn ${dkpOn() ? '' : 'primary'}" data-action="toggle-dkp">${dkpOn() ? 'Desactivar DKP' : 'Activar DKP'}</button>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>⚔️ Jefes de cada raid</h2></div>
+        <p class="muted" style="margin-top:0">Se usan para marcar los jefes derrotados en cada raid y para el “Progreso del clan” en Inicio.
+          Blizzard todavía no publica todos los nombres (las raids abren el 9 de diciembre): cuando los sepas, escríbelos aquí, <b>uno por línea y en orden</b>.</p>
+        <div class="form-grid">${FOREVER_RAIDS.map((fr) => `<div class="field"><label for="boss-${fr.id}">${fr.icon} ${esc(fr.name)}</label>
+          <textarea id="boss-${fr.id}" data-raid="${fr.id}" class="boss-ta" rows="${Math.min(14, Math.max(3, bossesOf(fr.id).length + 1))}">${esc(bossesOf(fr.id).join('\n'))}</textarea></div>`).join('')}</div>
+        <p class="muted small">⚠️ Si cambias el nombre de un jefe que ya fue marcado, ese registro anterior deja de contarse.</p>
+        <button class="btn primary" data-action="save-bosses">Guardar jefes</button>
       </div>`;
   }
 
@@ -2321,6 +2450,11 @@
   const bisSpecOf = (c, src = bisSource(c)) => ((BIS_SOURCES[src].specs[c.class] || []).some(([, s]) => s === c.bis_spec) ? c.bis_spec : specDefault(c, src));
   const specLabel = (c, src, slug) => ((BIS_SOURCES[src].specs[c.class] || []).find(([, s]) => s === slug) || [])[0] || '';
   const phaseLabel = (k) => ({ 'pre-raid': 'Pre-raid', 'pre-raid-realistic': 'Pre-raid (realista)' }[k] || cap(String(k).replace(/-/g, ' ')));
+  // Ítems BiS del personaje que ya recibió (según el historial de botín)
+  const gotBis = (items, loot, charId) => {
+    const won = new Set(loot.filter((l) => l.character_id === charId).map((l) => l.item_id));
+    return new Set(items.filter((x) => won.has(x.item_id)).map((x) => x.item_id));
+  };
   const bisCount = (items) => BIS_SLOTS.filter((s) => !s.optional && items.some((x) => x.slot === s.id)).length;
   const bisBadge = (c, n) => (c.bis_locked ? '<span class="badge st-completada">🔒 Confirmada</span>'
     : `<span class="badge${n >= BIS_REQUIRED ? ' st-programada' : ''}">✏️ ${n}/${BIS_REQUIRED}</span>`);
@@ -2329,7 +2463,7 @@
   const bisUI = { charId: null, source: 'wowtbc', spec: '', phase: '', list: null, error: '' };
 
   async function viewBisChar(charId) {
-    const [chars, profiles, items] = await Promise.all([api.listCharacters(), api.listProfiles(), api.listBis(charId)]);
+    const [chars, profiles, items, loot] = await Promise.all([api.listCharacters(), api.listProfiles(), api.listBis(charId), api.listLoot()]);
     const c = chars.find((x) => x.id === charId);
     if (!c) { $('#view').innerHTML = '<div class="panel"><h2>Personaje no encontrado</h2><a href="#/bis">Volver a BiS</a></div>'; return; }
     const p = byId(profiles)[c.user_id];
@@ -2346,13 +2480,14 @@
     const bySlot = Object.fromEntries(items.map((x) => [x.slot, x]));
     const n = bisCount(items);
     const complete = n >= BIS_REQUIRED;
+    const got = gotBis(items, loot, charId);
 
     const row = (s) => {
       const cur = bySlot[s.id];
       const opts = phase && phase.slots[s.id] ? phase.slots[s.id] : [];
-      return `<tr class="${cur ? '' : 'bis-empty'}">
+      return `<tr class="${cur ? '' : 'bis-empty'}${cur && got.has(cur.item_id) ? ' bis-got' : ''}">
         <td class="bis-slot">${esc(s.label)}${s.optional ? '<span class="muted small">opcional</span>' : ''}</td>
-        <td class="wrap">${cur ? `${lootItemLink(cur)} <span class="badge src-${esc(cur.source)}" title="Elegido desde ${cur.source === 'wowtbc' ? 'wowtbc.gg' : 'Wowhead'}">${cur.source === 'wowtbc' ? 'wowtbc' : 'Wowhead'}</span>
+        <td class="wrap">${cur ? `${lootItemLink(cur)}${got.has(cur.item_id) ? ' <span class="badge st-completada" title="Ya lo recibió según el historial de botín">✅ Obtenido</span>' : ''} <span class="badge src-${esc(cur.source)}" title="Elegido desde ${cur.source === 'wowtbc' ? 'wowtbc.gg' : 'Wowhead'}">${cur.source === 'wowtbc' ? 'wowtbc' : 'Wowhead'}</span>
             ${cur.item_source ? `<div class="muted small">📍 ${esc(cur.item_source)}</div>` : ''}`
           : `<span class="muted">${s.optional ? '— (vacío si usas arma de dos manos)' : '— sin elegir —'}</span>`}</td>
         ${editable ? `<td class="bis-pick">
@@ -2409,7 +2544,8 @@
       </div>` : ''}
 
       <div class="panel">
-        <div class="panel-head"><h2>🎯 Lista BiS</h2><div class="btn-row">${langToggleHtml()}<span class="muted small">${n}/${BIS_REQUIRED} ranuras</span></div></div>
+        <div class="panel-head"><h2>🎯 Lista BiS</h2><div class="btn-row">${langToggleHtml()}<span class="muted small">${n}/${BIS_REQUIRED} ranuras</span>
+          ${items.length ? `<span class="badge${got.size ? ' st-completada' : ''}" title="Piezas BiS que ya recibió según el historial de botín">🎒 Obtenidas ${got.size}/${items.length}</span>` : ''}</div></div>
         <div class="table-wrap"><table class="bis-table">
           <thead><tr><th>Ranura</th><th>Ítem</th>${editable ? '<th>Cambiar</th>' : ''}</tr></thead>
           <tbody>${BIS_SLOTS.map(row).join('')}</tbody>
@@ -2516,10 +2652,10 @@
   }
 
   // ---------- Página "BiS" del clan ----------
-  const bisAllUI = { core: '', q: '' };
+  const bisAllUI = { core: '', q: '', sort: 'lista' };
   async function viewBisAll() {
-    const [chars, profiles, items, cores, members] = await Promise.all([api.listCharacters(), api.listProfiles(), api.listBis(),
-      api.listCores(), api.listAllCoreMembers()]);
+    const [chars, profiles, items, cores, members, loot] = await Promise.all([api.listCharacters(), api.listProfiles(), api.listBis(),
+      api.listCores(), api.listAllCoreMembers(), api.listLoot()]);
     const pById = byId(profiles), cById = byId(chars);
     const itemsBy = {};
     items.forEach((x) => { (itemsBy[x.character_id] = itemsBy[x.character_id] || []).push(x); });
@@ -2528,6 +2664,9 @@
     const inCore = bisAllUI.core ? new Set(members.filter((m) => m.core_id === bisAllUI.core).map((m) => m.character_id)) : null;
     const list = chars.filter((c) => (inCore ? inCore.has(c.id) : (c.is_main || itemsBy[c.id] || c.user_id === S.uid)) && pById[c.user_id])
       .sort((a, b) => (b.user_id === S.uid) - (a.user_id === S.uid) || (b.bis_locked - a.bis_locked) || bisCount(itemsBy[b.id] || []) - bisCount(itemsBy[a.id] || []) || a.name.localeCompare(b.name));
+    const gotBy = Object.fromEntries(list.map((c) => [c.id, gotBis(itemsBy[c.id] || [], loot, c.id).size]));
+    const gotPct = (c) => { const t = (itemsBy[c.id] || []).length; return t ? gotBy[c.id] / t : -1; };
+    if (bisAllUI.sort !== 'lista') list.sort((a, b) => (bisAllUI.sort === 'mas' ? 1 : -1) * (gotPct(b) - gotPct(a)) || a.name.localeCompare(b.name));
     const confirmed = list.filter((c) => c.bis_locked).length;
 
     $('#view').innerHTML = `
@@ -2536,18 +2675,23 @@
           <div class="btn-row">
             <select id="bis-core" aria-label="Filtrar por core"><option value="">${inCore ? 'Todos' : 'Principales del clan'}</option>
               ${visibleCores.map((c) => `<option value="${esc(c.id)}" ${bisAllUI.core === c.id ? 'selected' : ''}>Core: ${esc(c.name)}</option>`).join('')}</select>
+            <select id="bis-sort" aria-label="Ordenar">
+              ${[['lista', 'Orden: avance de la lista'], ['mas', 'Orden: más BiS obtenido'], ['menos', 'Orden: menos BiS obtenido']].map(([k, l]) => `<option value="${k}" ${bisAllUI.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
             ${langToggleHtml()}
             ${isLeader() ? `<button class="btn small primary" data-action="bis-export-all">📋 Exportar a Gargul</button>` : ''}
           </div></div>
         <p class="muted small" style="margin-top:0">Cada jugador elige una pieza por ranura y confirma su lista; después solo un admin puede cambiarla.
           El loot master importa las listas confirmadas en Gargul y, cuando cae un ítem, ve quiénes lo tienen como BiS.</p>
         <div class="table-wrap"><table>
-          <thead><tr><th>Personaje</th><th>Jugador</th><th>Especialización</th><th>Progreso</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Personaje</th><th>Jugador</th><th>Especialización</th><th>Lista</th><th>Obtenido</th><th>Estado</th><th></th></tr></thead>
           <tbody>${list.map((c) => { const n = bisCount(itemsBy[c.id] || []); return `<tr>
             <td><span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span> <span class="muted small">${esc(c.class)}</span></td>
             <td class="muted">${esc(pById[c.user_id].display_name)}</td>
             <td class="muted small">${esc(specLabel(c, bisSource(c), bisSpecOf(c)) || c.spec || '—')} <span class="badge src-${bisSource(c)}" title="Lista de referencia">${esc(BIS_SOURCES[bisSource(c)].label)}</span></td>
             <td><div class="bis-bar" title="${n} de ${BIS_REQUIRED}"><div style="width:${Math.round((100 * n) / BIS_REQUIRED)}%"></div></div></td>
+            <td>${(itemsBy[c.id] || []).length ? `<div class="got-cell" title="${gotBy[c.id]} de ${(itemsBy[c.id] || []).length} piezas BiS recibidas">
+              <div class="bis-bar got-bar"><div style="width:${Math.round((100 * gotBy[c.id]) / (itemsBy[c.id] || []).length)}%"></div></div>
+              <span class="small">${gotBy[c.id]}/${(itemsBy[c.id] || []).length}</span></div>` : '<span class="muted small">—</span>'}</td>
             <td>${bisBadge(c, n)}</td>
             <td><a class="btn small" href="#/bis/${esc(c.id)}">${(c.user_id === S.uid && !c.bis_locked) || S.me.role === 'admin' ? 'Editar' : 'Ver'}</a></td>
           </tr>`; }).join('')}</tbody>
@@ -2576,6 +2720,7 @@
     renderResults();
     $('#bis-q').addEventListener('input', (e) => { bisAllUI.q = e.target.value; renderResults(); });
     $('#bis-core').addEventListener('change', (e) => { bisAllUI.core = e.target.value; viewBisAll(); });
+    $('#bis-sort').addEventListener('change', (e) => { bisAllUI.sort = e.target.value; viewBisAll(); });
   }
 
   // ---------- Exportar a Gargul (formato That's My BIS: /gl tmb) ----------
@@ -3064,9 +3209,9 @@
     const now = new Date();
     const from = new Date(now.getTime() - 3 * 3600 * 1000);   // incluye raids que empezaron hace poco
     const to = new Date(now.getTime() + 60 * 24 * 3600 * 1000);
-    const [raids, profiles, chars, stats, cores, allMembers] = await Promise.all([
+    const [raids, profiles, chars, stats, cores, allMembers, kills] = await Promise.all([
       api.listRaids(from.toISOString(), to.toISOString()), api.listProfiles(), api.listCharacters(),
-      api.listStats(), api.listCores(), api.listAllCoreMembers()]);
+      api.listStats(), api.listCores(), api.listAllCoreMembers(), api.listBossKills()]);
     const upcoming = raids.filter((r) => r.status === 'programada' &&
       new Date(r.starts_at).getTime() + (r.duration_min || 180) * 60000 > now.getTime());
     const next = upcoming[0] || null;
@@ -3168,7 +3313,7 @@
     $('#view').innerHTML = `
       <h1>¡Hola, ${esc(S.me.display_name)}!</h1>
       <div class="dash">
-        <div class="dash-a">${nextHtml}</div>
+        <div class="dash-a">${nextHtml}${progressHtml(kills)}</div>
         <div class="dash-b">${summaryHtml}${rankingHtml}</div>
         <div class="dash-c">${upcomingHtml}${coresHtml}</div>
       </div>`;
@@ -3883,6 +4028,29 @@
           await api.deleteBisItem(bisUI.charId, el.dataset.slot);
           route();
           break;
+        case 'boss-kill': {
+          const on = el.getAttribute('aria-pressed') !== 'true';
+          el.disabled = true;
+          try {
+            await api.setBossKill(el.dataset.id, el.dataset.inst, el.dataset.boss, on);
+            if (on) toast(`☠️ ${el.dataset.boss} derrotado`, 'ok');
+            pendingRefresh = false;
+            route();
+          } catch (err) { toast(errMsg(err), 'error'); el.disabled = false; }
+          break;
+        }
+        case 'save-bosses': {
+          const all = {};
+          document.querySelectorAll('.boss-ta').forEach((ta) => {
+            const list = [...new Set(ta.value.split('\n').map((x) => x.trim()).filter(Boolean))].slice(0, 30);
+            if (list.length) all[ta.dataset.raid] = list;
+          });
+          await api.saveSetting('bosses', JSON.stringify(all));
+          await loadSettings();
+          toast('Jefes guardados.', 'ok');
+          route();
+          break;
+        }
         case 'bis-pick':
           openItemPicker(el);
           break;

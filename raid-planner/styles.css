@@ -525,3 +525,38 @@ label.av-cell:has(input:checked)::after { content: '✓'; }
 .ipick-name { font-weight: 600; }
 .ipick-src { color: var(--muted); font-size: .8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ipick-opt .badge { flex: none; white-space: nowrap; }
+
+/* Revisión de composición */
+.comp { margin-bottom: 14px; }
+.comp-roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.comp-role { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; background: var(--bg-2); border: 1px solid var(--border);
+  border-left: 3px solid var(--danger); border-radius: 8px; padding: 8px 10px; }
+.comp-role.ok { border-left-color: var(--ok); }
+.comp-role b { font-size: 1.1em; }
+.comp-ok { color: var(--ok); }
+.comp-miss { color: #ff8a80; font-size: .85em; }
+.comp-classes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.comp-cls { border: 1px solid var(--cls); color: var(--cls); border-radius: 999px; padding: 2px 10px; font-size: .85em; }
+.comp-cls.none { opacity: .35; border-style: dashed; }
+.comp-warn ul { margin: 4px 0 0; padding-left: 20px; }
+@media (max-width: 600px) { .comp-roles { grid-template-columns: 1fr; } }
+
+/* Jefes y progreso */
+.boss-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.boss-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--bg-2); color: var(--muted); border: 1px solid var(--border);
+  border-radius: 999px; padding: 4px 12px; font: inherit; font-size: .9em; }
+button.boss-chip { cursor: pointer; }
+button.boss-chip:hover { border-color: var(--gold); color: var(--text); }
+.boss-chip.killed { background: rgba(92, 184, 92, .14); border-color: var(--ok); color: var(--text); }
+.boss-chip.once { color: var(--text); border-style: dashed; }
+.boss-list.small .boss-chip { font-size: .78em; padding: 2px 9px; }
+.boss-bar { width: 140px; }
+.prog-raid { padding: 10px 0; border-top: 1px solid var(--border); }
+.prog-raid:first-of-type { border-top: 0; padding-top: 0; }
+.prog-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; }
+.prog-raid .boss-bar { width: 100%; margin-bottom: 8px; }
+
+/* BiS obtenido */
+.got-cell { display: flex; align-items: center; gap: 6px; }
+.got-bar > div { background: var(--ok) !important; }
+tr.bis-got td { background: rgba(92, 184, 92, .06); }
