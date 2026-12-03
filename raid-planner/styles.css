@@ -440,3 +440,28 @@ code { background: var(--bg-2); border: 1px solid var(--border); border-radius: 
 .lvl-tag.low { color: #ff8f8a; border-color: #6b2b29; }
 .alt-tag.main { color: var(--gold-2); border-color: #6b5525; }
 .roster-filters select:last-child { grid-column: 1 / -1; }
+
+/* ===== Disponibilidad, mapa de calor, lista de espera, calendario ===== */
+.av-grid { border-collapse: separate; border-spacing: 4px; width: auto; }
+.av-grid th { font-size: .78rem; color: var(--muted); font-weight: 600; text-align: center; padding: 0 2px; border: 0; background: none; }
+.av-grid td { padding: 0; border: 0; background: none; }
+.av-grid .av-slot { text-align: left; padding-right: 8px; white-space: nowrap; color: var(--text); }
+.av-grid .av-slot span { display: block; font-weight: 400; }
+.av-cell { display: flex; align-items: center; justify-content: center; width: 42px; height: 34px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--gold-2); font-weight: 600; font-size: .85rem; }
+label.av-cell { cursor: pointer; }
+label.av-cell input { position: absolute; opacity: 0; pointer-events: none; }
+.av-cell.on { background: rgba(212,169,74,.28); border-color: var(--gold); }
+label.av-cell:has(input:focus-visible) { outline: 2px solid var(--gold-2); outline-offset: 1px; }
+.heat-cell { background: rgba(212,169,74, calc(var(--a) * .85)); border-color: rgba(212,169,74, calc(.25 + var(--a) * .6)); color: var(--text); cursor: default; }
+#av-core { width: auto; padding: 4px 8px; font-size: .85rem; }
+.waitlist { border-color: #6b5525; }
+.wait-row { display: flex; align-items: flex-start; gap: 8px; }
+.wait-n { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--gold); color: var(--gold-2); font-size: .75rem; display: flex; align-items: center; justify-content: center; margin-top: 4px; }
+.wait-row .signup-row { flex: 1; }
+.cal-btns { margin-top: 12px; }
+@media (max-width: 520px) { .av-cell { width: 34px; height: 30px; } .av-grid { border-spacing: 3px; } }
+label.av-cell { position: relative; }
+label.av-cell.on { background: var(--bg-2); border-color: var(--border); }
+label.av-cell:has(input:checked) { background: rgba(212,169,74,.28); border-color: var(--gold); }
+label.av-cell:has(input:checked)::after { content: '✓'; }
+.av-grid .av-slot span { text-transform: none; letter-spacing: 0; }

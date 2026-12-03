@@ -282,6 +282,10 @@
     if (!Array.isArray(d.soft_reserves)) d.soft_reserves = []; // Fase 9
     if (!Array.isArray(d.loot)) d.loot = demoLootSeed(d); // Mejoras: botín y DKP
     if (!d.settings) d.settings = { discord_webhook: null, dkp_enabled: 'true' };
+    if (!Array.isArray(d.availability)) d.availability = [
+      { user_id: 'u2', slots: ['3-noche', '5-noche', '6-noche', '6-tarde'], note: '', updated_at: new Date().toISOString() },
+      { user_id: 'u3', slots: ['5-noche', '6-noche', '7-tarde'], note: 'Los viernes llego 21:30', updated_at: new Date().toISOString() },
+      { user_id: 'u4', slots: ['6-noche', '6-trasnoche', '5-noche'], note: '', updated_at: new Date().toISOString() }];
     if (!Array.isArray(d.contacts)) d.contacts = [{ user_id: 'u3', whatsapp: '56911111111' }]; // WhatsApp de ejemplo
     const save =() => { try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (_) { /* sin almacenamiento */ } };
     const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -519,10 +523,22 @@
       },
       async listSignups(raidId) { return clone(d.signups.filter((s) => s.raid_id === raidId)); },
       async saveSignup(s) {
-        const row = { comment: null, ...s, user_id: d.currentUserId, updated_at: new Date().toISOString() };
+        const now = new Date().toISOString();
+        const row = { comment: null, ...s, user_id: d.currentUserId, updated_at: now, voy_at: s.status === 'voy' ? now : null };
         const i = d.signups.findIndex((x) => x.raid_id === s.raid_id && x.user_id === d.currentUserId);
-        if (i >= 0) d.signups[i] = { ...d.signups[i], ...s, updated_at: row.updated_at }; else d.signups.push(row);
+        if (i >= 0) {
+          const old = d.signups[i];
+          // Igual que en la base de datos: al marcar "Voy" se toma número; si ya iba, conserva su lugar
+          const voy_at = s.status === 'voy' ? (old.status === 'voy' ? (old.voy_at || old.updated_at) : now) : null;
+          d.signups[i] = { ...old, ...s, updated_at: now, voy_at };
+        } else d.signups.push(row);
         save();
+      },
+      async listAvailability() { return clone(d.availability); },
+      async getAvailability(userId) { const a = d.availability.find((x) => x.user_id === userId); return a ? clone(a) : null; },
+      async saveAvailability(slots, note) {
+        d.availability = d.availability.filter((x) => x.user_id !== d.currentUserId);
+        d.availability.push({ user_id: d.currentUserId, slots, note, updated_at: new Date().toISOString() }); save();
       },
       onChange(cb) {
         // Si abres la demo en dos pestañas, los cambios de una se ven en la otra
@@ -712,6 +728,17 @@
         if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
       },
       async listSignups(raidId) { return must(await sb.from('signups').select('*').eq('raid_id', raidId)); },
+      async listAvailability() {
+        const { data, error } = await sb.from('availability').select('*');
+        return error ? [] : data;
+      },
+      async getAvailability(userId) {
+        const { data, error } = await sb.from('availability').select('*').eq('user_id', userId).maybeSingle();
+        return error ? null : data;
+      },
+      async saveAvailability(slots, note) {
+        must(await sb.from('availability').upsert({ user_id: S.uid, slots, note, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }));
+      },
       async saveSignup(s) {
         must(await sb.from('signups').upsert(
           { ...s, user_id: S.uid, updated_at: new Date().toISOString() },
@@ -897,6 +924,123 @@
       <p class="muted">${esc(text)}</p></div>`;
   }
 
+  // =================================================================
+  //  LISTA DE ESPERA
+  // =================================================================
+  // Tamaño de una raid: el de su core o el de la raid de Forever
+  const raidSize = (r, core) => (core && core.size) || (raidByName(r && r.instance) || {}).size || 40;
+  // Confirmados y lista de espera, por orden de llegada al marcar "Voy" (igual que en la base de datos)
+  function splitGoing(signups, size) {
+    const key = (s) => String(s.voy_at || s.updated_at || '');
+    const voy = signups.filter((s) => s.status === 'voy')
+      .sort((a, b) => key(a).localeCompare(key(b)) || String(a.user_id).localeCompare(String(b.user_id)));
+    return { going: voy.slice(0, size), waiting: voy.slice(size) };
+  }
+
+  // =================================================================
+  //  AGREGAR AL CALENDARIO (Google Calendar o archivo .ics)
+  // =================================================================
+  const calStamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  function raidCalendarInfo(r) {
+    const start = new Date(r.starts_at);
+    const end = new Date(start.getTime() + (r.duration_min || 180) * 60000);
+    const link = `${SITE_URL()}#/raid/${r.id}`;
+    const title = `${r.title} · ${CFG.CLAN_NAME || 'Raid'}`;
+    const details = [r.instance ? `Raid: ${r.instance}` : '', r.notes || '', `Inscripciones: ${link}`].filter(Boolean).join('\n');
+    return { start, end, link, title, details, location: `WoW Forever${r.instance ? ' – ' + r.instance : ''}` };
+  }
+  function googleCalUrl(r) {
+    const c = raidCalendarInfo(r);
+    return 'https://calendar.google.com/calendar/render?action=TEMPLATE' +
+      `&text=${encodeURIComponent(c.title)}&dates=${calStamp(c.start)}/${calStamp(c.end)}` +
+      `&details=${encodeURIComponent(c.details)}&location=${encodeURIComponent(c.location)}`;
+  }
+  function downloadIcs(r) {
+    const c = raidCalendarInfo(r);
+    const e = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Horda de aventura//Raid Planner//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      'BEGIN:VEVENT', `UID:raid-${r.id}@raid-planner`, `DTSTAMP:${calStamp(new Date())}`, `DTSTART:${calStamp(c.start)}`, `DTEND:${calStamp(c.end)}`,
+      `SUMMARY:${e(c.title)}`, `LOCATION:${e(c.location)}`, `DESCRIPTION:${e(c.details)}`, `URL:${c.link}`,
+      'BEGIN:VALARM', 'TRIGGER:-PT30M', 'ACTION:DISPLAY', `DESCRIPTION:${e(r.title + ' en 30 minutos')}`, 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `raid-${ymd(c.start)}-${norm(r.title).replace(/[^a-z0-9]+/g, '-')}.ics`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  const calButtonsHtml = (r) => `<div class="btn-row cal-btns">
+    <a class="btn small" href="${esc(googleCalUrl(r))}" target="_blank" rel="noopener">📅 Google Calendar</a>
+    <button class="btn small" data-action="ics" data-id="${esc(r.id)}" title="Para el calendario del iPhone, Outlook u otros. Incluye una alarma 30 minutos antes.">📲 Calendario del celular (.ics)</button>
+  </div>`;
+
+  // =================================================================
+  //  DISPONIBILIDAD SEMANAL
+  // =================================================================
+  const AV_DAYS = [[1, 'Lun'], [2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [7, 'Dom']];
+  const AV_SLOTS = [['manana', 'Mañana', '8–13 h'], ['tarde', 'Tarde', '13–19 h'], ['noche', 'Noche', '19–23 h'], ['trasnoche', 'Trasnoche', '23–2 h']];
+
+  // Cuadro de casillas (editable para el dueño, solo lectura para el resto)
+  function availabilityGrid(slots, editable) {
+    const on = new Set(slots || []);
+    return `<div class="table-wrap"><table class="av-grid">
+      <thead><tr><th></th>${AV_DAYS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead>
+      <tbody>${AV_SLOTS.map(([k, l, h]) => `<tr><th class="av-slot">${l}<span class="muted small">${h}</span></th>${AV_DAYS.map(([d, dl]) => {
+        const id = `${d}-${k}`;
+        return `<td>${editable ? `<label class="av-cell${on.has(id) ? ' on' : ''}"><input type="checkbox" name="av" value="${id}" ${on.has(id) ? 'checked' : ''} aria-label="${dl} ${l}"></label>`
+          : `<span class="av-cell${on.has(id) ? ' on' : ''}">${on.has(id) ? '✓' : ''}</span>`}</td>`; }).join('')}</tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  function availabilityPanel(av, own) {
+    if (!own && !(av && av.slots && av.slots.length)) return '';
+    return `<div class="panel" id="disponibilidad">
+      <div class="panel-head"><h2>🗓️ ${own ? 'Mi disponibilidad' : 'Disponibilidad'}</h2>
+        ${av && av.updated_at ? `<span class="muted small">Actualizada el ${esc(new Date(av.updated_at).toLocaleDateString('es-CL'))}</span>` : ''}</div>
+      ${own ? '<p class="muted small" style="margin-top:0">Marca los días y horarios en que normalmente puedes jugar. Los líderes lo usan para elegir el mejor día de raid.</p>' : ''}
+      ${availabilityGrid(av && av.slots, own)}
+      ${own ? `<div class="field" style="margin-top:10px"><label for="av-note">Nota (opcional)</label>
+          <input id="av-note" maxlength="120" placeholder="Ej: los viernes llego a las 21:30" value="${esc((av && av.note) || '')}"></div>
+        <div class="btn-row" style="margin-top:10px"><button class="btn primary" data-action="save-av">Guardar disponibilidad</button></div>`
+        : av.note ? `<p class="small" style="margin:8px 0 0">📝 ${esc(av.note)}</p>` : ''}
+    </div>`;
+  }
+
+  // Mapa de calor del clan (en el Calendario)
+  const avFilter = { core: '' };
+  async function availabilityHeatmap() {
+    const [all, profiles, cores, chars, members] = await Promise.all([api.listAvailability(), api.listProfiles(), api.listCores(),
+      api.listCharacters(), api.listAllCoreMembers()]);
+    const pById = byId(profiles), cById = byId(chars);
+    const mainByUser = {}; chars.forEach((c) => { if (c.is_main) mainByUser[c.user_id] = c; });
+    const visibleCores = cores.filter((c) => c.published || isLeader());
+    if (avFilter.core && !visibleCores.some((c) => c.id === avFilter.core)) avFilter.core = '';
+    const inCore = avFilter.core ? new Set(members.filter((m) => m.core_id === avFilter.core).map((m) => (cById[m.character_id] || {}).user_id)) : null;
+    const people = profiles.filter((p) => !inCore || inCore.has(p.id)).map((p) => p.id);
+    const rows = all.filter((a) => people.includes(a.user_id) && pById[a.user_id]);
+    const count = {};
+    rows.forEach((a) => (a.slots || []).forEach((s) => { (count[s] = count[s] || []).push(a.user_id); }));
+    const max = Math.max(1, ...Object.values(count).map((x) => x.length));
+    const nameOf = (u) => (mainByUser[u] ? fullName(mainByUser[u]) : pById[u].display_name);
+    const best = Object.entries(count).sort((a, b) => b[1].length - a[1].length).slice(0, 3)
+      .map(([k, us]) => { const [d, s] = k.split('-'); return `${AV_DAYS[+d - 1][1]} ${AV_SLOTS.find((x) => x[0] === s)[1].toLowerCase()} (${us.length})`; });
+    return `<div class="panel" id="heatmap">
+      <div class="panel-head"><h2>📊 Disponibilidad del clan</h2>
+        <select id="av-core" aria-label="Filtrar por core"><option value="">Todo el clan</option>
+          ${visibleCores.map((c) => `<option value="${esc(c.id)}" ${avFilter.core === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+      ${rows.length ? `<div class="table-wrap"><table class="av-grid heat">
+        <thead><tr><th></th>${AV_DAYS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead>
+        <tbody>${AV_SLOTS.map(([k, l, h]) => `<tr><th class="av-slot">${l}<span class="muted small">${h}</span></th>${AV_DAYS.map(([d]) => {
+          const us = count[`${d}-${k}`] || [];
+          const a = us.length / max;
+          return `<td><span class="av-cell heat-cell" style="--a:${a.toFixed(2)}" title="${esc(us.map(nameOf).join(', ') || 'Nadie')}">${us.length || ''}</span></td>`; }).join('')}</tr>`).join('')}</tbody>
+      </table></div>
+      <p class="small" style="margin:8px 0 0">⭐ Mejores horarios: <b>${best.join(' · ') || '—'}</b></p>
+      <p class="muted small" style="margin:4px 0 0">${rows.length} de ${people.length} jugadores marcaron su disponibilidad. Pasa el mouse sobre una casilla para ver quiénes. Cada uno la marca en <a href="#/perfil">Mi perfil</a>.</p>`
+      : `<div class="empty">Nadie ha marcado su disponibilidad todavía. Cada jugador la marca en <a href="#/perfil">Mi perfil → 🗓️ Mi disponibilidad</a>.</div>`}
+    </div>`;
+  }
+
   // ---------- Calendario ----------
   async function viewCalendar(ym) {
     const now = new Date();
@@ -957,7 +1101,16 @@
         <div class="panel-head"><h2>Raids de ${MONTHS[m]}</h2></div>
         ${monthRaids.length ? `<div class="raid-list">${monthRaids.map(raidRow).join('')}</div>`
           : `<div class="empty">No hay raids programadas este mes.${leader ? ' Usa “Programar raid” para crear una.' : ''}</div>`}
-      </div>`;
+      </div>
+      <div id="heatmapWrap"></div>`;
+    const renderHeat = async () => {
+      const wrap = $('#heatmapWrap');
+      if (!wrap) return;
+      wrap.innerHTML = await availabilityHeatmap();
+      const sel = $('#av-core');
+      if (sel) sel.addEventListener('change', () => { avFilter.core = sel.value; renderHeat(); });
+    };
+    await renderHeat();
   }
 
   function raidRow(r) {
@@ -993,8 +1146,9 @@
     const d = new Date(r.starts_at);
     const st = RAID_STATUS[r.status] || RAID_STATUS.programada;
     const leader = isLeader();
-    const size = core ? core.size : 40;
-    const going = signups.filter((s) => s.status === 'voy');
+    const size = raidSize(r, core);
+    const { going, waiting } = splitGoing(signups, size);
+    const myWait = waiting.findIndex((s) => s.user_id === S.uid);
     const count = { tanque: 0, sanador: 0, dps: 0 };
     going.forEach((s) => { const c = charOf(s); count[c ? c.role : 'dps']++; });
 
@@ -1049,11 +1203,13 @@
           <div><span class="muted small">Core</span><div>👥 ${core ? esc(core.name) + ` (${core.size})` : 'Abierta a todos'}</div></div>
         </div>
         ${r.notes ? `<p class="raid-notes">📝 ${esc(r.notes)}</p>` : ''}
+        ${r.status === 'programada' ? calButtonsHtml(r) : ''}
       </div>
 
       <div class="panel">
         <div class="panel-head"><h2>Mi inscripción</h2>
-          ${mine ? `<span class="badge">${SIGNUP_STATUS[mine.status].icon} ${SIGNUP_STATUS[mine.status].label}</span>` : ''}</div>
+          ${mine ? (myWait >= 0 ? `<span class="badge st-programada">⏳ En lista de espera (#${myWait + 1})</span>`
+            : `<span class="badge">${SIGNUP_STATUS[mine.status].icon} ${SIGNUP_STATUS[mine.status].label}</span>`) : ''}</div>
         ${r.status !== 'programada' ? `<p class="muted">Esta raid está ${st.label.toLowerCase()}; ya no se puede cambiar la inscripción.</p>`
         : !myChars.length ? `<p class="muted">Para inscribirte primero <a href="#/perfil">agrega un personaje en tu perfil</a>.</p>`
         : `<div class="form-grid">
@@ -1067,7 +1223,8 @@
             ${Object.entries(SIGNUP_STATUS).map(([k, s]) => `<button class="btn su-${k}${mine && mine.status === k ? ' active' : ''}"
               data-action="signup" data-status="${k}" data-id="${esc(r.id)}">${s.icon} ${s.label}</button>`).join('')}
           </div>
-          <p class="muted small" style="margin:8px 0 0">${mine ? 'Puedes cambiar tu respuesta cuando quieras.' : 'Elige una opción para responder.'}</p>`}
+          <p class="muted small" style="margin:8px 0 0">${myWait >= 0 ? `La raid está llena (${size}). Eres el #${myWait + 1} de la lista de espera: si alguien se baja, entras automáticamente.`
+            : mine ? 'Puedes cambiar tu respuesta cuando quieras.' : going.length >= size ? `⚠️ La raid está llena: si marcas “Voy” quedas en la lista de espera.` : 'Elige una opción para responder.'}</p>`}
       </div>
 
       <div class="panel">
@@ -1084,6 +1241,8 @@
         })()}
         <div class="roles-grid">${roleGroup('tanque')}${roleGroup('sanador')}${roleGroup('dps')}</div>
         <div class="roles-grid" style="margin-top:14px">
+          ${waiting.length ? `<div class="role-col waitlist"><h3>⏳ Lista de espera (${waiting.length})</h3>
+            ${waiting.map((s, i) => `<div class="wait-row"><span class="wait-n">${i + 1}</span>${personHtml(s)}</div>`).join('')}</div>` : ''}
           <div class="role-col"><h3>🤔 Tal vez (${signups.filter((s) => s.status === 'tal_vez').length})</h3>${simpleList('tal_vez')}</div>
           <div class="role-col"><h3>❌ No pueden (${signups.filter((s) => s.status === 'no_puedo').length})</h3>${simpleList('no_puedo')}</div>
           ${core ? `<div class="role-col"><h3>⏳ Aún no responden (${pendingUsers.length})</h3>
@@ -1145,8 +1304,8 @@
     const { signups, members, attendance, core } = ctx;
     const d = new Date(r.starts_at);
     const link = `${SITE_URL()}#/raid/${r.id}`;
-    const size = core ? core.size : 40;
-    const going = signups.filter((s) => s.status === 'voy');
+    const size = raidSize(r, core);
+    const { going, waiting } = splitGoing(signups, size);
     const n = { tanque: 0, sanador: 0, dps: 0 };
     going.forEach((s) => { const c = ctx.cById[s.character_id] || ctx.mainByUser[s.user_id]; n[c ? c.role : 'dps']++; });
 
@@ -1168,8 +1327,9 @@
       core ? `Aún no responden: ${waList(pendingUsers.map((u) => waName(u, ctx)))}`
         : `Tal vez: ${waList(signups.filter((s) => s.status === 'tal_vez').map((s) => waName(s.user_id, ctx, s.character_id)))}`,
       `Faltan: ${missing.length ? missing.join(', ') : '¡nada, estamos completos! 🎉'}`,
+      waiting.length ? `En espera: ${waList(waiting.map((s) => waName(s.user_id, ctx, s.character_id)))}` : null,
       link,
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
     const by = (st) => attendance.filter((a) => a.status === st).map((a) => {
       const s = signups.find((x) => x.user_id === a.user_id);
@@ -1870,6 +2030,19 @@
       </div>
 
       <div class="panel">
+        <div class="panel-head"><h2>🤖 Avisos automáticos</h2>
+          ${S.settings.auto_discord === 'false' ? '<span class="badge">Desactivados</span>' : wh ? '<span class="badge st-completada">✓ Activados</span>' : '<span class="badge">Falta el webhook</span>'}</div>
+        <p class="muted" style="margin-top:0">Sin que nadie haga nada, se publica en el canal de Discord:</p>
+        <ul class="steps small">
+          <li>⏰ Un recordatorio <b>24 horas antes</b> de cada raid, con confirmados, quiénes no han respondido y qué roles faltan.</li>
+          <li>🔔 Otro <b>1 hora antes</b>.</li>
+          <li>✅ Cuando alguien se baja de una raid llena, quién entra desde la <b>lista de espera</b>.</li>
+        </ul>
+        ${wh ? `<button class="btn ${S.settings.auto_discord === 'false' ? 'primary' : ''}" data-action="toggle-auto">${S.settings.auto_discord === 'false' ? 'Activar avisos automáticos' : 'Desactivar avisos automáticos'}</button>`
+          : '<p class="muted small">Primero configura el webhook de Discord (arriba).</p>'}
+      </div>
+
+      <div class="panel">
         <div class="panel-head"><h2>🪙 Sistema DKP</h2>
           ${dkpOn() ? '<span class="badge st-completada">✓ Activado</span>' : '<span class="badge">Desactivado</span>'}</div>
         <p class="muted" style="margin-top:0">Con DKP, cada ítem entregado tiene un costo. Los jugadores <b>ganan</b> DKP con su puntaje de asistencia (y los ajustes del líder) y los <b>gastan</b> al recibir botín.
@@ -2368,11 +2541,12 @@
         <div class="empty">No hay raids programadas.${isLeader() ? ' <a href="#/calendario">Programa una en el calendario</a>.' : ''}</div></div>`;
     } else {
       const d = new Date(next.starts_at);
-      const going = signups.filter((s) => s.status === 'voy');
+      const size = raidSize(next, nextCore);
+      const { going, waiting } = splitGoing(signups, size);
       const n = { tanque: 0, sanador: 0, dps: 0 };
       going.forEach((s) => { const c = cById[s.character_id] || mainByUser[s.user_id]; n[c ? c.role : 'dps']++; });
       const mine = signups.find((s) => s.user_id === S.uid);
-      const size = nextCore ? nextCore.size : 40;
+      const myWait = waiting.findIndex((s) => s.user_id === S.uid);
       const diffH = (d - now) / 3600000;
       const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) -
         new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000); // días de calendario
@@ -2385,7 +2559,8 @@
           <div class="muted">🗓️ ${fmtLongDate(d)} · 🕘 ${hm(d)}${next.instance ? ' · 🏰 ' + esc(next.instance) : ''}${nextCore ? ' · 👥 ' + esc(nextCore.name) : ''}</div>
           <div class="next-bar" title="${going.length} de ${size}"><div style="width:${pct}%"></div></div>
           <div class="next-counts"><b>${going.length}/${size}</b> van · 🛡️ ${n.tanque} · 💚 ${n.sanador} · ⚔️ ${n.dps}
-            <span class="muted small">· 🤔 ${signups.filter((s) => s.status === 'tal_vez').length} tal vez</span></div>
+            <span class="muted small">· 🤔 ${signups.filter((s) => s.status === 'tal_vez').length} tal vez${waiting.length ? ` · ⏳ ${waiting.length} en espera` : ''}</span></div>
+          ${myWait >= 0 ? `<p class="small" style="margin:6px 0 0">⏳ Estás en la lista de espera (#${myWait + 1}). Si alguien se baja, entras automáticamente.</p>` : ''}
           ${myChars.length ? `
             <div class="quick-signup">
               <select id="su-char" aria-label="Personaje">${myChars.map((c) =>
@@ -2467,9 +2642,9 @@
 
   // ---------- Perfil ----------
   async function viewProfile(id) {
-    const [p, chars, st, history, adjustments, profiles, loot, allChars, allRaids, contact] = await Promise.all([api.getProfile(id), api.listCharacters(id),
+    const [p, chars, st, history, adjustments, profiles, loot, allChars, allRaids, contact, av] = await Promise.all([api.getProfile(id), api.listCharacters(id),
       api.getStats(id), api.listAttendanceByUser(id), api.listAdjustments(id), api.listProfiles(), api.listLoot({ userId: id }), api.listCharacters(),
-      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z'), api.getContact(id)]);
+      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z'), api.getContact(id), api.getAvailability(id)]);
     const pById = byId(profiles);
     history.sort((a, b) => ((b.raid && b.raid.starts_at) || '').localeCompare((a.raid && a.raid.starts_at) || ''));
     if (!p) {
@@ -2515,6 +2690,8 @@
         ${chars.length ? `<div class="grid cards">${chars.map((c) => charCard(c, own)).join('')}</div>`
           : `<div class="empty">${own ? 'Todavía no tienes personajes. ¡Agrega el primero!' : 'Este jugador aún no tiene personajes.'}</div>`}
       </div>
+
+      ${availabilityPanel(av, own)}
 
       <div class="panel">
         <div class="panel-head"><h2>💰 Botín recibido (${loot.length})</h2></div>
@@ -3130,6 +3307,23 @@
         case 'wa':         openWhatsApp(el.dataset.kind); break;
         case 'install':    await installApp(); break;
         case 'confirm-req': await openConfirmRequest(id); break;
+        case 'ics': { const raid = await api.getRaid(id); if (raid) downloadIcs(raid); break; }
+        case 'save-av': {
+          const slots = [...document.querySelectorAll('#disponibilidad input[name=av]:checked')].map((x) => x.value);
+          await api.saveAvailability(slots, $('#av-note').value.trim() || null);
+          toast(slots.length ? 'Disponibilidad guardada' : 'Disponibilidad guardada (sin horarios marcados)', 'ok');
+          pendingRefresh = false;
+          route();
+          break;
+        }
+        case 'toggle-auto': {
+          const on = S.settings.auto_discord === 'false';
+          await api.saveSetting('auto_discord', on ? 'true' : 'false');
+          await loadSettings();
+          toast(on ? 'Avisos automáticos activados' : 'Avisos automáticos desactivados', 'ok');
+          route();
+          break;
+        }
         case 'armory-sync': {
           el.disabled = true;
           const old = el.textContent;
@@ -3324,8 +3518,10 @@
           const members = raid.core_id ? await api.listCoreMembers(raid.core_id) : [];
           const marked = new Set(att.map((a) => a.user_id));
           const rows = [];
+          const rcore = raid.core_id ? await api.getCore(raid.core_id) : null;
+          const waitingIds = new Set(splitGoing(sg, raidSize(raid, rcore)).waiting.map((s) => s.user_id));
           sg.forEach((s) => {
-            if (marked.has(s.user_id)) return;
+            if (marked.has(s.user_id) || waitingIds.has(s.user_id)) return; // los de la lista de espera los marca el líder
             if (s.status === 'voy') rows.push({ raid_id: id, user_id: s.user_id, status: 'presente' });
             if (s.status === 'no_puedo') rows.push({ raid_id: id, user_id: s.user_id, status: 'justificado' });
           });
@@ -3404,7 +3600,14 @@ ${SITE_URL()}#/raid/${id}`);
           const signup = { raid_id: id, character_id: charSel ? charSel.value : null, status: el.dataset.status };
           if ($('#su-comment')) signup.comment = $('#su-comment').value.trim() || null; // en el dashboard no hay comentario: se conserva
           await api.saveSignup(signup);
-          toast('Respuesta guardada: ' + SIGNUP_STATUS[el.dataset.status].label, 'ok');
+          let msg = 'Respuesta guardada: ' + SIGNUP_STATUS[el.dataset.status].label;
+          if (signup.status === 'voy') {
+            const [raid, sg] = await Promise.all([api.getRaid(id), api.listSignups(id)]);
+            const core = raid && raid.core_id ? await api.getCore(raid.core_id) : null;
+            const pos = splitGoing(sg, raidSize(raid, core)).waiting.findIndex((x) => x.user_id === S.uid);
+            if (pos >= 0) msg = `La raid está llena: quedaste #${pos + 1} en la lista de espera. Si alguien se baja, entras.`;
+          }
+          toast(msg, 'ok');
           pendingRefresh = false;
           route();
           break;
