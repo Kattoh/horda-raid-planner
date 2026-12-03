@@ -1264,9 +1264,9 @@
           <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span> ` : ''}<span class="muted small">${esc(pById[u].display_name)}</span>
             <span class="badge">${st ? st.icon + ' ' + st.label : '⏳ Sin responder'}</span></div>
           ${phone[u] ? `<a class="btn small wa-btn cf-send" href="${esc(waUrl(confirmPersonalText(r, nameOf(u)), phone[u]))}" target="_blank" rel="noopener">📲 Enviar</a>`
-            : '<span class="muted small" title="Todavía no guarda su WhatsApp en su perfil">sin número</span>'}
+            : '<span class="muted small" title="Todavía no guarda su WhatsApp en su perfil">WhatsApp no habilitado</span>'}
         </div>`; }).join('')}</div>
-      <p class="muted small" style="margin:8px 0 0">${withPhone} de ${ask.length} tienen su número guardado. Cada jugador lo agrega en <b>Mi perfil → 📱 Mi WhatsApp</b>.</p>`}
+      <p class="muted small" style="margin:8px 0 0">${withPhone} de ${ask.length} tienen WhatsApp habilitado. Cada jugador lo agrega en <b>Mi perfil → 📱 Mi WhatsApp</b>.</p>`}
       <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cerrar</button></div>`, async () => false);
 
     const ta = $('#cf-group');
@@ -2475,15 +2475,16 @@
 
       ${own ? `<div class="panel">
         <div class="panel-head"><h2>📱 Mi WhatsApp</h2>${contact ? '<span class="badge st-completada">✓ Guardado</span>' : '<span class="badge">Sin número</span>'}</div>
-        <p class="muted small" style="margin-top:0">Para que los líderes te pidan confirmar las raids directo a tu WhatsApp. 🔒 Solo lo ven tú y los líderes.</p>
+        <p class="muted small" style="margin-top:0">Para que los líderes te pidan confirmar las raids directo a tu WhatsApp. 🔒 Tu número solo lo ves tú: los líderes solo ven que está habilitado.</p>
         <div class="sr-add">
           <input id="my-wa" inputmode="tel" autocomplete="tel" maxlength="22" placeholder="+56 9 1234 5678" value="${contact ? esc(fmtPhone(contact.whatsapp)) : ''}">
           <button class="btn primary" data-action="save-wa">Guardar</button>
           ${contact ? '<button class="btn danger" data-action="del-wa">Quitar</button>' : ''}
         </div>
         <p class="small muted" id="wa-msg" style="margin:6px 0 0">Escríbelo con el código de país (Chile +56, Argentina +54, México +52, Perú +51…).</p>
-      </div>` : contact ? `<div class="panel"><div class="panel-head"><h2>📱 WhatsApp</h2>
-        <a class="btn small wa-btn" href="https://wa.me/${esc(contact.whatsapp)}" target="_blank" rel="noopener">📲 ${esc(fmtPhone(contact.whatsapp))}</a></div></div>` : ''}
+      </div>` : isLeader() ? `<div class="panel"><div class="panel-head"><h2>📱 WhatsApp</h2>
+        ${contact ? '<span class="badge st-completada">✓ Habilitado</span>' : '<span class="badge">No habilitado</span>'}</div>
+        <p class="muted small" style="margin:0">${contact ? 'Puedes pedirle confirmación directo a su WhatsApp desde cada raid (✋ Pedir confirmación).' : 'Todavía no guarda su WhatsApp en su perfil.'}</p></div>` : ''}
 
       <div class="panel">
         <div class="panel-head">
@@ -2626,7 +2627,9 @@
   const playersSort = { key: 'score', dir: -1 };
 
   async function viewPlayers() {
-    const [profiles, chars, stats] = await Promise.all([api.listProfiles(), api.listCharacters(), api.listStats()]);
+    const [profiles, chars, stats, contacts] = await Promise.all([api.listProfiles(), api.listCharacters(), api.listStats(),
+      isLeader() ? api.listContacts() : Promise.resolve([])]);
+    const hasWa = new Set(contacts.map((c) => c.user_id));
     const mainOf = {};
     chars.forEach((c) => { if (c.is_main) mainOf[c.user_id] = c; });
     const sBy = Object.fromEntries(stats.map((s) => [s.user_id, s]));
@@ -2664,7 +2667,7 @@
             <th>#</th>${th('name', 'Jugador')}${th('char', 'Personaje principal')}<th>Rol</th>
             ${th('score', 'Puntaje', 'num')}${dkpOn() ? th('dkp', 'DKP', 'num') : ''}${th('pct', '% Asist.', 'num')}
             ${th('presente', '✅', 'num')}${th('tarde', '⏰', 'num')}${th('falta', '❌', 'num')}${th('justificado', '📝', 'num')}
-            <th>Permiso</th>${leader ? '<th></th>' : ''}
+            ${leader ? '<th class="c" title="WhatsApp habilitado">📱</th>' : ''}<th>Permiso</th>${leader ? '<th></th>' : ''}
           </tr></thead>
           <tbody>
             ${rows.map(({ p, m, s }) => `<tr>
@@ -2677,6 +2680,7 @@
               <td class="num">${s.asistencia_pct == null ? '<span class="muted">—</span>' : esc(s.asistencia_pct) + '%'}</td>
               <td class="num">${esc(s.presente ?? 0)}</td><td class="num">${esc(s.tarde ?? 0)}</td>
               <td class="num">${esc(s.falta ?? 0)}</td><td class="num">${esc(s.justificado ?? 0)}</td>
+              ${leader ? `<td class="c">${hasWa.has(p.id) ? '<span class="req-yes" title="WhatsApp habilitado">✓</span>' : '<span class="muted" title="Sin WhatsApp">—</span>'}</td>` : ''}
               <td>${admin && p.id !== S.uid
                 ? `<select class="role-sel" data-user="${esc(p.id)}" aria-label="Permiso de ${esc(p.display_name)}">${Object.entries(USER_ROLES).map(([k, l]) =>
                     `<option value="${k}" ${p.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`
