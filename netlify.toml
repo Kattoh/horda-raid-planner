@@ -1,0 +1,4 @@
+# Netlify publica la carpeta raid-planner tal cual (no hay que compilar nada)
+[build]
+  publish = "raid-planner"
+  command = ""

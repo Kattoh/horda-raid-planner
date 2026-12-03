@@ -1,0 +1,2576 @@
+// =====================================================================
+//  Raid Planner del clan — app.js (Fase 2: login, menú, perfil y personajes)
+//  No hace falta editar este archivo: la configuración está en config.js
+// =====================================================================
+(() => {
+  'use strict';
+
+  const CFG = window.RAID_CONFIG || {};
+  const DEMO = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
+
+  // ---------------------------------------------------------------
+  //  Datos fijos del juego
+  // ---------------------------------------------------------------
+  const CLASSES = {
+    'Guerrero':  { color: '#C79C6E', specs: { 'Armas': 'dps', 'Furia': 'dps', 'Protección': 'tanque' } },
+    'Paladín':   { color: '#F58CBA', specs: { 'Sagrado': 'sanador', 'Protección': 'tanque', 'Reprensión': 'dps' } },
+    'Cazador':   { color: '#ABD473', specs: { 'Bestias': 'dps', 'Puntería': 'dps', 'Supervivencia': 'dps' } },
+    'Pícaro':    { color: '#FFF569', specs: { 'Asesinato': 'dps', 'Combate': 'dps', 'Sutileza': 'dps' } },
+    'Sacerdote': { color: '#FFFFFF', specs: { 'Disciplina': 'sanador', 'Sagrado': 'sanador', 'Sombra': 'dps' } },
+    'Chamán':    { color: '#0070DE', specs: { 'Elemental': 'dps', 'Mejora': 'dps', 'Restauración': 'sanador' } },
+    'Mago':      { color: '#69CCF0', specs: { 'Arcano': 'dps', 'Fuego': 'dps', 'Escarcha': 'dps' } },
+    'Brujo':     { color: '#9482C9', specs: { 'Aflicción': 'dps', 'Demonología': 'dps', 'Destrucción': 'dps' } },
+    'Druida':    { color: '#FF7D0A', specs: { 'Equilibrio': 'dps', 'Feral (tanque)': 'tanque', 'Feral (DPS)': 'dps', 'Restauración': 'sanador' } },
+  };
+  const ROLES = {
+    tanque:  { label: 'Tanque',  icon: '🛡️' },
+    sanador: { label: 'Sanador', icon: '💚' },
+    dps:     { label: 'DPS',     icon: '⚔️' },
+  };
+  const USER_ROLES = { jugador: 'Jugador', lider: 'Raid líder', admin: 'Admin' };
+  const PROFESSIONS = ['Alquimia', 'Herrería', 'Encantamiento', 'Ingeniería', 'Herboristería', 'Peletería',
+    'Minería', 'Desuello', 'Sastrería', 'Cocina', 'Primeros auxilios', 'Pesca'];
+  // Lista sugerida de instancias (se puede escribir cualquier otra)
+  const INSTANCES = ['Núcleo de Magma', 'Guarida de Onyxia', 'Guarida Alanegra', "Zul'Gurub",
+    "Ruinas de Ahn'Qiraj", "Templo de Ahn'Qiraj", 'Naxxramas'];
+  const RAID_STATUS = {
+    programada: { label: 'Programada', icon: '📅' },
+    completada: { label: 'Completada', icon: '✅' },
+    cancelada:  { label: 'Cancelada',  icon: '❌' },
+  };
+  const SIGNUP_STATUS = {
+    voy:      { label: 'Voy',       icon: '✅' },
+    tal_vez:  { label: 'Tal vez',   icon: '🤔' },
+    no_puedo: { label: 'No puedo',  icon: '❌' },
+  };
+  // Para traducir lo que responde el Armory (en español o en inglés) a nuestras listas
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  const ARMORY_ALIASES = {
+    warrior: 'guerrero', paladin: 'paladin', hunter: 'cazador', rogue: 'picaro', priest: 'sacerdote',
+    shaman: 'chaman', mage: 'mago', warlock: 'brujo', druid: 'druida',
+    arms: 'armas', fury: 'furia', protection: 'proteccion', holy: 'sagrado', retribution: 'reprension',
+    'beast mastery': 'bestias', 'dominio de bestias': 'bestias', marksmanship: 'punteria', survival: 'supervivencia',
+    assassination: 'asesinato', combat: 'combate', outlaw: 'combate', forajido: 'combate', subtlety: 'sutileza',
+    discipline: 'disciplina', shadow: 'sombra', enhancement: 'mejora', restoration: 'restauracion',
+    arcane: 'arcano', fire: 'fuego', frost: 'escarcha', affliction: 'afliccion', demonology: 'demonologia',
+    destruction: 'destruccion', balance: 'equilibrio', feral: 'feral (dps)', 'feral combat': 'feral (dps)', guardian: 'feral (tanque)',
+    alchemy: 'alquimia', blacksmithing: 'herreria', enchanting: 'encantamiento', engineering: 'ingenieria',
+    herbalism: 'herboristeria', leatherworking: 'peleteria', mining: 'mineria', skinning: 'desuello',
+    tailoring: 'sastreria', cooking: 'cocina', 'first aid': 'primeros auxilios', fishing: 'pesca',
+  };
+  function matchOption(value, options) {
+    if (!value) return null;
+    const v = ARMORY_ALIASES[norm(value)] || norm(value);
+    return options.find((o) => norm(o) === v) || options.find((o) => norm(o).startsWith(v) || v.startsWith(norm(o))) || null;
+  }
+
+  // Requisitos por personaje (si en WoW Forever cambian, se editan aquí)
+  const REQ_ATTUNE = [
+    { id: 'mc',   short: 'MC',   label: 'Sintonía: Núcleo de Magma',         instance: 'nucleo de magma' },
+    { id: 'ony',  short: 'Ony',  label: 'Amuleto de Llamadragón (Onyxia)',    instance: 'onyxia' },
+    { id: 'bwl',  short: 'BWL',  label: 'Sintonía: Guarida Alanegra',         instance: 'alanegra' },
+    { id: 'naxx', short: 'Naxx', label: 'Sintonía: Naxxramas',                instance: 'naxxramas' },
+  ];
+  const REQ_KEYS = [
+    { id: 'aqual',  short: 'Agua', label: 'Quintaesencia acuática (invocar a Domo)' },
+    { id: 'ubrs',   short: 'UBRS', label: 'Sello de Ascensión (Cumbre de Roca Negra)' },
+    { id: 'scholo', short: 'Scholo', label: 'Llave esqueleto (Scholomance)' },
+    { id: 'dm',     short: 'DM',   label: 'Llave de la luna creciente (La Masacre)' },
+  ];
+  const REQ_RESIST = [
+    { id: 'fuego', label: 'Fuego', icon: '🔥' }, { id: 'naturaleza', label: 'Naturaleza', icon: '🌿' },
+    { id: 'escarcha', label: 'Escarcha', icon: '❄️' }, { id: 'sombra', label: 'Sombra', icon: '🌑' },
+    { id: 'arcano', label: 'Arcano', icon: '✨' },
+  ];
+  const reqOf = (c) => {
+    const r = (c && c.requirements) || {};
+    return { attune: r.attune || [], keys: r.keys || [], resist: r.resist || {} };
+  };
+  const attuneForInstance = (inst) => REQ_ATTUNE.find((a) => inst && norm(inst).includes(a.instance)) || null;
+
+  // Asistencia y puntos (la fórmula real está en la vista player_stats de schema.sql)
+  const ATT_STATUS = {
+    presente:    { label: 'Presente',    icon: '✅', pts: 10 },
+    tarde:       { label: 'Tarde',       icon: '⏰', pts: 5 },
+    falta:       { label: 'Falta',       icon: '❌', pts: -10 },
+    justificado: { label: 'Justificado', icon: '📝', pts: 0 },
+  };
+  const fmtPts = (n) => (n > 0 ? '+' + n : String(n));
+
+  const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
+    'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+  // ---------------------------------------------------------------
+  //  Utilidades
+  // ---------------------------------------------------------------
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const classColor = (cls) => (CLASSES[cls] && CLASSES[cls].color) || 'var(--gold)';
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+  const newId = () => 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+  // Fechas (siempre en la hora local de quien mira la página)
+  const pad = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const ymKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const fmtLongDate = (d) => cap(d.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }));
+  const fmtDuration = (min) => (min >= 60 ? `${Math.floor(min / 60)} h${min % 60 ? ' ' + (min % 60) + ' min' : ''}` : `${min} min`);
+  const isLeader = () => !!S.me && (S.me.role === 'lider' || S.me.role === 'admin');
+
+  function toast(msg, type = 'info') {
+    const el = document.createElement('div');
+    el.className = 'toast ' + type;
+    el.textContent = msg;
+    $('#toasts').appendChild(el);
+    setTimeout(() => el.remove(), 4500);
+  }
+
+  // Descarga un CSV que Excel (en español) y Google Sheets abren bien: separador ";" y UTF-8 con BOM
+  function downloadCsv(filename, header, rows) {
+    const cell = (v) => {
+      const s = v == null ? '' : String(v);
+      return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const text = '﻿' + [header, ...rows].map((r) => r.map(cell).join(';')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  const fileDate = () => ymd(new Date());
+
+  // Ventana de confirmación propia (los navegadores pueden bloquear la de confirm())
+  function askConfirm(text, { title = '¿Seguro?', ok = 'Sí', danger = false } = {}) {
+    const dlg = $('#confirmModal');
+    $('#confirmTitle').textContent = title;
+    $('#confirmText').textContent = text;
+    const yes = $('#confirmYes');
+    yes.textContent = ok;
+    yes.className = 'btn ' + (danger ? 'danger-solid' : 'primary');
+    dlg.returnValue = 'no';
+    dlg.showModal();
+    $('#confirmNo').focus();
+    return new Promise((resolve) => {
+      dlg.addEventListener('close', () => resolve(dlg.returnValue === 'yes'), { once: true });
+    });
+  }
+
+  function errMsg(e) {
+    const m = (e && (e.message || e.error_description)) || String(e);
+    if (/permission|policy|row-level/i.test(m)) return 'No tienes permiso para hacer eso.';
+    if (/Failed to fetch|NetworkError/i.test(m)) return 'No hay conexión con el servidor. Revisa tu internet.';
+    return m;
+  }
+
+  function avatarHtml(p, cls = '') {
+    if (p && p.avatar_url) {
+      return `<img class="avatar ${cls}" src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">`;
+    }
+    const letter = ((p && p.display_name) || '?').trim().charAt(0).toUpperCase();
+    return `<span class="avatar ${cls}">${esc(letter)}</span>`;
+  }
+
+  function roleBadge(role) {
+    return `<span class="badge ${esc(role)}">${esc(USER_ROLES[role] || role)}</span>`;
+  }
+
+  // =================================================================
+  //  CAPA DE DATOS — modo demo (navegador) o Supabase (real)
+  //  Las dos tienen las mismas funciones, así el resto de la app
+  //  no necesita saber cuál está usando.
+  // =================================================================
+
+  // ---------- Modo demo: datos de ejemplo en localStorage ----------
+  const DEMO_KEY = 'raidplanner_demo_v1';
+
+  function demoSeed() {
+    const profiles = [
+      { id: 'u1', display_name: 'Thrall',  avatar_url: null, role: 'admin' },
+      { id: 'u2', display_name: 'Jaina',   avatar_url: null, role: 'lider' },
+      { id: 'u3', display_name: 'Rexxar',  avatar_url: null, role: 'jugador' },
+      { id: 'u4', display_name: 'Valeera', avatar_url: null, role: 'jugador' },
+      { id: 'u5', display_name: 'Anduin',  avatar_url: null, role: 'jugador' },
+      { id: 'u6', display_name: 'Malfurion', avatar_url: null, role: 'jugador' },
+    ];
+    const c = (user_id, name, cls, spec, extra = {}) => ({
+      id: newId(), user_id, name, class: cls, spec, role: CLASSES[cls].specs[spec],
+      level: 60, item_level: 60 + Math.floor(Math.random() * 10), professions: [], is_main: false, ...extra,
+    });
+    const characters = [
+      c('u1', 'Thrallgar', 'Chamán', 'Mejora', { is_main: true, professions: ['Herrería', 'Minería'] }),
+      c('u1', 'Orgrimito', 'Guerrero', 'Protección', { level: 52 }),
+      c('u2', 'Jainita', 'Mago', 'Escarcha', { is_main: true, professions: ['Sastrería', 'Encantamiento'] }),
+      c('u3', 'Rexxar', 'Cazador', 'Bestias', { is_main: true, professions: ['Peletería', 'Desuello'] }),
+      c('u4', 'Valeera', 'Pícaro', 'Combate', { is_main: true, professions: ['Alquimia', 'Herboristería'] }),
+      c('u5', 'Anduin', 'Sacerdote', 'Sagrado', { is_main: true, professions: ['Sastrería', 'Encantamiento'] }),
+      c('u6', 'Malfurion', 'Druida', 'Restauración', { is_main: true, professions: ['Herboristería', 'Alquimia'] }),
+    ];
+    return { currentUserId: null, profiles, characters, ...demoRaidSeed(characters) };
+  }
+
+  // Raids, inscripciones y un core de ejemplo (Fase 3)
+  function demoRaidSeed(characters) {
+    const core = { id: 'core1', name: 'Core Principal', size: 40, leader_id: 'u2', published: false };
+    const core_members = characters.filter((c) => c.is_main)
+      .map((c, i) => ({ core_id: 'core1', character_id: c.id, group_no: Math.floor(i / 5) + 1 }));
+    const at = (days, h) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+    const mainOf = (uid) => (characters.find((c) => c.user_id === uid && c.is_main) || {}).id || null;
+    const raids = [
+      { id: 'r1', title: 'Núcleo de Magma semanal', instance: 'Núcleo de Magma', core_id: 'core1', starts_at: at(2, 21),
+        duration_min: 180, status: 'programada', notes: 'Llevar pociones de resistencia al fuego.', created_by: 'u2' },
+      { id: 'r2', title: 'Onyxia', instance: 'Guarida de Onyxia', core_id: 'core1', starts_at: at(5, 20),
+        duration_min: 90, status: 'programada', notes: '', created_by: 'u2' },
+      { id: 'r3', title: "Zul'Gurub", instance: "Zul'Gurub", core_id: null, starts_at: at(-4, 21),
+        duration_min: 150, status: 'completada', notes: '', created_by: 'u1' },
+    ];
+    const now = new Date().toISOString();
+    const signups = [
+      { raid_id: 'r1', user_id: 'u2', status: 'voy', comment: '' },
+      { raid_id: 'r1', user_id: 'u3', status: 'voy', comment: '' },
+      { raid_id: 'r1', user_id: 'u4', status: 'tal_vez', comment: 'Llego como a las 21:15' },
+      { raid_id: 'r1', user_id: 'u5', status: 'no_puedo', comment: 'Trabajo ese día' },
+    ].map((s) => ({ ...s, character_id: mainOf(s.user_id), updated_at: now }));
+    return { cores: [core], core_members, raids, signups, ...demoAttendanceSeed() };
+  }
+
+  // Asistencia de ejemplo para la raid ya completada (Fase 5)
+  function demoAttendanceSeed() {
+    const attendance = [
+      { raid_id: 'r3', user_id: 'u1', status: 'presente' },
+      { raid_id: 'r3', user_id: 'u2', status: 'presente' },
+      { raid_id: 'r3', user_id: 'u3', status: 'tarde' },
+      { raid_id: 'r3', user_id: 'u4', status: 'falta' },
+      { raid_id: 'r3', user_id: 'u5', status: 'justificado' },
+    ].map((a) => ({ ...a, marked_by: 'u1' }));
+    const score_adjustments = [
+      { id: 'adj1', user_id: 'u3', points: 5, reason: 'Trajo consumibles para todo el grupo', created_by: 'u2', created_at: new Date().toISOString() },
+    ];
+    return { attendance, score_adjustments };
+  }
+
+  function makeDemoApi() {
+    let d;
+    try { d = JSON.parse(localStorage.getItem(DEMO_KEY)); } catch (_) { d = null; }
+    if (!d || !Array.isArray(d.profiles)) d = demoSeed();
+    if (!Array.isArray(d.raids)) Object.assign(d, demoRaidSeed(d.characters)); // datos guardados antes de la Fase 3
+    if (!Array.isArray(d.attendance)) Object.assign(d, demoAttendanceSeed()); // datos guardados antes de la Fase 5
+    if (!Array.isArray(d.soft_reserves)) d.soft_reserves = []; // Fase 9
+    const save =() => { try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (_) { /* sin almacenamiento */ } };
+    const clone = (x) => JSON.parse(JSON.stringify(x));
+    const sortChars = (a, b) => (b.is_main - a.is_main) || a.name.localeCompare(b.name);
+    // Misma fórmula que la vista player_stats de schema.sql
+    const demoStats = () => d.profiles.map((p) => {
+      const a = d.attendance.filter((x) => x.user_id === p.id);
+      const n = (s) => a.filter((x) => x.status === s).length;
+      const pr = n('presente'), ta = n('tarde'), fa = n('falta'), ju = n('justificado');
+      const adj = d.score_adjustments.filter((x) => x.user_id === p.id).reduce((s, x) => s + x.points, 0);
+      const den = pr + ta + fa;
+      return { user_id: p.id, display_name: p.display_name, role: p.role, presente: pr, tarde: ta, falta: fa, justificado: ju,
+        asistencia_pct: den ? Math.round((100 * (pr + ta)) / den) : null, score: pr * 10 + ta * 5 - fa * 10 + adj };
+    });
+    const demoIsLeader = () => {
+      const me = d.profiles.find((x) => x.id === d.currentUserId);
+      return !!me && (me.role === 'lider' || me.role === 'admin');
+    };
+
+    return {
+      async session() { return d.currentUserId; },
+      async demoUsers() { return clone(d.profiles); },
+      async demoLogin(id) { d.currentUserId = id; save(); },
+      async demoReset() { d = demoSeed(); save(); },
+      async signIn() { /* en demo se elige un usuario en la pantalla de inicio */ },
+      async signOut() { d.currentUserId = null; save(); },
+      async getProfile(id) { const p = d.profiles.find((x) => x.id === id); return p ? clone(p) : null; },
+      async listProfiles() { return clone(d.profiles).sort((a, b) => a.display_name.localeCompare(b.display_name)); },
+      async updateProfile(id, patch) {
+        const p = d.profiles.find((x) => x.id === id);
+        if (!p) throw new Error('Perfil no encontrado');
+        if ('role' in patch && patch.role !== p.role) {
+          const me = d.profiles.find((x) => x.id === d.currentUserId);
+          if (id === d.currentUserId || !me || me.role !== 'admin') throw new Error('No tienes permiso para cambiar este rol');
+        }
+        Object.assign(p, patch); save();
+      },
+      async listCharacters(userId) {
+        return clone(d.characters.filter((c) => !userId || c.user_id === userId)).sort(sortChars);
+      },
+      async saveCharacter(ch) {
+        if (ch.id) {
+          const c = d.characters.find((x) => x.id === ch.id);
+          if (!c || c.user_id !== d.currentUserId) throw new Error('No tienes permiso para hacer eso.');
+          Object.assign(c, ch);
+        } else {
+          d.characters.push({ ...ch, id: newId(), user_id: d.currentUserId });
+        }
+        save();
+      },
+      async deleteCharacter(id) {
+        const c = d.characters.find((x) => x.id === id);
+        if (!c || c.user_id !== d.currentUserId) throw new Error('No tienes permiso para hacer eso.');
+        d.characters = d.characters.filter((x) => x.id !== id); save();
+      },
+      async setMain(userId, charId) {
+        d.characters.forEach((c) => { if (c.user_id === userId) c.is_main = c.id === charId; }); save();
+      },
+      async getStats(userId) { return demoStats().find((s) => s.user_id === userId) || null; },
+      // ----- Asistencia y puntaje -----
+      async listAttendance(raidId) { return clone(d.attendance.filter((a) => a.raid_id === raidId)); },
+      // ----- Reservas suaves -----
+      async listSoftReserves(raidId) {
+        return clone(d.soft_reserves.filter((x) => x.raid_id === raidId)).sort((a, b) => a.created_at.localeCompare(b.created_at));
+      },
+      async addSoftReserve(row) {
+        const raid = d.raids.find((r) => r.id === row.raid_id);
+        const limit = raid && raid.sr_limit != null ? raid.sr_limit : 1;
+        const mine = d.soft_reserves.filter((x) => x.raid_id === row.raid_id && x.user_id === d.currentUserId);
+        if (!demoIsLeader() && (!raid || raid.sr_locked || raid.status !== 'programada' || mine.length >= limit)) throw new Error('row-level: sin reservas disponibles');
+        if (mine.some((x) => x.item_id === row.item_id)) throw new Error('duplicate key');
+        d.soft_reserves.push({ ...row, id: newId(), user_id: d.currentUserId, created_at: new Date().toISOString() }); save();
+      },
+      async deleteSoftReserve(id) {
+        const x = d.soft_reserves.find((y) => y.id === id);
+        if (!x || (x.user_id !== d.currentUserId && !demoIsLeader())) throw new Error('No tienes permiso para hacer eso.');
+        d.soft_reserves = d.soft_reserves.filter((y) => y.id !== id); save();
+      },
+      async lookupItem(id) {
+        const known = { 19019: ['Trueno Furioso, espada bendita del Hijo del Viento', 'LEGENDARY'], 18814: ['Gargantilla del Señor del Fuego', 'EPIC'],
+          17076: ['Escudo de Bonereaver', 'EPIC'], 16800: ['Botas de Arcanista', 'EPIC'] }[id];
+        if (!known) throw new Error(`(demo) No conozco el ítem ${id}.`);
+        return { id, name: known[0], quality: known[1] };
+      },
+      async listAllAttendance() {
+        return clone(d.attendance.map((a) => ({ ...a, raid: d.raids.find((r) => r.id === a.raid_id) || null })));
+      },
+      async listAttendanceByUser(userId) {
+        return clone(d.attendance.filter((a) => a.user_id === userId)
+          .map((a) => ({ ...a, raid: d.raids.find((r) => r.id === a.raid_id) || null })));
+      },
+      async setAttendance(rows) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        rows.forEach((row) => {
+          const i = d.attendance.findIndex((a) => a.raid_id === row.raid_id && a.user_id === row.user_id);
+          const v = { ...row, marked_by: d.currentUserId };
+          if (i >= 0) d.attendance[i] = v; else d.attendance.push(v);
+        });
+        save();
+      },
+      async clearAttendance(raidId, userId) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.attendance = d.attendance.filter((a) => !(a.raid_id === raidId && a.user_id === userId)); save();
+      },
+      async listAdjustments(userId) {
+        return clone(d.score_adjustments.filter((a) => a.user_id === userId))
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      },
+      async addAdjustment(a) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.score_adjustments.push({ ...a, id: newId(), created_by: d.currentUserId, created_at: new Date().toISOString() }); save();
+      },
+      async deleteAdjustment(id) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.score_adjustments = d.score_adjustments.filter((a) => a.id !== id); save();
+      },
+      // ----- Raids -----
+      async listRaids(fromISO, toISO) {
+        return clone(d.raids.filter((r) => r.starts_at >= fromISO && r.starts_at < toISO))
+          .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+      },
+      async getRaid(id) { const r = d.raids.find((x) => x.id === id); return r ? clone(r) : null; },
+      async saveRaid(r) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        if (r.id) {
+          const x = d.raids.find((y) => y.id === r.id);
+          if (!x) throw new Error('Raid no encontrada');
+          Object.assign(x, r); save(); return r.id;
+        }
+        const id = newId();
+        d.raids.push({ status: 'programada', ...r, id, created_by: d.currentUserId }); save();
+        return id;
+      },
+      async deleteRaid(id) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.raids = d.raids.filter((x) => x.id !== id);
+        d.signups = d.signups.filter((x) => x.raid_id !== id);
+        d.soft_reserves = d.soft_reserves.filter((x) => x.raid_id !== id); save();
+      },
+      async lookupArmory(name, surname) {
+        // En el modo demo no hay conexión con Blizzard: se devuelve un ejemplo
+        await new Promise((r) => setTimeout(r, 600));
+        return { name, surname, level: 60, class: 'Mago', race: 'No-muerto', spec: 'Escarcha', item_level: 63,
+          professions: ['Sastrería', 'Encantamiento', 'Primeros auxilios'], guild: CFG.CLAN_NAME || 'Mi Clan', demo: true };
+      },
+      async listCores() { return clone(d.cores).sort((a, b) => a.name.localeCompare(b.name)); },
+      async listCoreMembers(coreId) { return clone(d.core_members.filter((m) => m.core_id === coreId)); },
+      async listAllCoreMembers() { return clone(d.core_members); },
+      async getCore(id) { const c = d.cores.find((x) => x.id === id); return c ? clone(c) : null; },
+      async saveCore(c) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        if (c.id) {
+          const x = d.cores.find((y) => y.id === c.id);
+          if (!x) throw new Error('Core no encontrado');
+          Object.assign(x, c); save(); return c.id;
+        }
+        const id = newId();
+        d.cores.push({ published: false, ...c, id }); save();
+        return id;
+      },
+      async deleteCore(id) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.cores = d.cores.filter((x) => x.id !== id);
+        d.core_members = d.core_members.filter((m) => m.core_id !== id);
+        d.raids.forEach((r) => { if (r.core_id === id) r.core_id = null; });
+        save();
+      },
+      async setCoreMember(coreId, charId, groupNo) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        const m = d.core_members.find((x) => x.core_id === coreId && x.character_id === charId);
+        if (m) m.group_no = groupNo; else d.core_members.push({ core_id: coreId, character_id: charId, group_no: groupNo });
+        save();
+      },
+      async removeCoreMember(coreId, charId) {
+        if (!demoIsLeader()) throw new Error('No tienes permiso para hacer eso.');
+        d.core_members = d.core_members.filter((x) => !(x.core_id === coreId && x.character_id === charId)); save();
+      },
+      async listStats() { return demoStats(); },
+      async listSignups(raidId) { return clone(d.signups.filter((s) => s.raid_id === raidId)); },
+      async saveSignup(s) {
+        const row = { comment: null, ...s, user_id: d.currentUserId, updated_at: new Date().toISOString() };
+        const i = d.signups.findIndex((x) => x.raid_id === s.raid_id && x.user_id === d.currentUserId);
+        if (i >= 0) d.signups[i] = { ...d.signups[i], ...s, updated_at: row.updated_at }; else d.signups.push(row);
+        save();
+      },
+      onChange(cb) {
+        // Si abres la demo en dos pestañas, los cambios de una se ven en la otra
+        window.addEventListener('storage', (e) => {
+          if (e.key !== DEMO_KEY) return;
+          try { d = JSON.parse(e.newValue) || demoSeed(); } catch (_) { d = demoSeed(); }
+          cb();
+        });
+      },
+    };
+  }
+
+  // ---------- Supabase: la base de datos real ----------
+  function makeSupabaseApi() {
+    const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+    const must = ({ data, error }) => { if (error) throw error; return data; };
+
+    return {
+      async session() {
+        const { data } = await sb.auth.getSession();
+        return (data.session && data.session.user && data.session.user.id) || null;
+      },
+      async signIn() {
+        const redirectTo = location.origin + location.pathname;
+        const { error } = await sb.auth.signInWithOAuth({ provider: 'discord', options: { redirectTo } });
+        if (error) throw error;
+      },
+      async signOut() { await sb.auth.signOut(); },
+      async getProfile(id) { return must(await sb.from('profiles').select('*').eq('id', id).maybeSingle()); },
+      async listProfiles() { return must(await sb.from('profiles').select('*').order('display_name')); },
+      async updateProfile(id, patch) { must(await sb.from('profiles').update(patch).eq('id', id).select()); },
+      async listCharacters(userId) {
+        let q = sb.from('characters').select('*').order('is_main', { ascending: false }).order('name');
+        if (userId) q = q.eq('user_id', userId);
+        return must(await q);
+      },
+      async saveCharacter(ch) {
+        const { id, ...rest } = ch;
+        if (id) must(await sb.from('characters').update(rest).eq('id', id).select());
+        else must(await sb.from('characters').insert(rest));
+      },
+      async deleteCharacter(id) { must(await sb.from('characters').delete().eq('id', id)); },
+      async setMain(userId, charId) {
+        must(await sb.from('characters').update({ is_main: false }).eq('user_id', userId).eq('is_main', true));
+        must(await sb.from('characters').update({ is_main: true }).eq('id', charId));
+      },
+      async getStats(userId) { return must(await sb.from('player_stats').select('*').eq('user_id', userId).maybeSingle()); },
+      // ----- Raids -----
+      async listRaids(fromISO, toISO) {
+        return must(await sb.from('raids').select('*').gte('starts_at', fromISO).lt('starts_at', toISO).order('starts_at'));
+      },
+      async getRaid(id) { return must(await sb.from('raids').select('*').eq('id', id).maybeSingle()); },
+      async saveRaid(r) {
+        const { id, ...rest } = r;
+        if (id) {
+          const rows = must(await sb.from('raids').update(rest).eq('id', id).select('id'));
+          if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+          return id;
+        }
+        return must(await sb.from('raids').insert(rest).select('id').single()).id;
+      },
+      async deleteRaid(id) {
+        const rows = must(await sb.from('raids').delete().eq('id', id).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async lookupArmory(name, surname) {
+        const { data, error } = await sb.functions.invoke('armory', { body: { name, surname, region: CFG.REGION || 'us' } });
+        if (error) throw new Error('No se pudo conectar con el Armory. ¿Está publicada la función "armory" en Supabase?');
+        if (data && data.error) throw new Error(data.error);
+        return data;
+      },
+      async listCores() { return must(await sb.from('cores').select('*').order('name')); },
+      async listCoreMembers(coreId) { return must(await sb.from('core_members').select('*').eq('core_id', coreId)); },
+      async listAllCoreMembers() { return must(await sb.from('core_members').select('*')); },
+      async getCore(id) { return must(await sb.from('cores').select('*').eq('id', id).maybeSingle()); },
+      async saveCore(c) {
+        const { id, ...rest } = c;
+        if (id) {
+          const rows = must(await sb.from('cores').update(rest).eq('id', id).select('id'));
+          if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+          return id;
+        }
+        return must(await sb.from('cores').insert(rest).select('id').single()).id;
+      },
+      async deleteCore(id) {
+        const rows = must(await sb.from('cores').delete().eq('id', id).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async setCoreMember(coreId, charId, groupNo) {
+        must(await sb.from('core_members').upsert(
+          { core_id: coreId, character_id: charId, group_no: groupNo }, { onConflict: 'core_id,character_id' }));
+      },
+      async removeCoreMember(coreId, charId) {
+        must(await sb.from('core_members').delete().eq('core_id', coreId).eq('character_id', charId));
+      },
+      async listStats() { return must(await sb.from('player_stats').select('*')); },
+      // ----- Asistencia y puntaje -----
+      async listAttendance(raidId) { return must(await sb.from('attendance').select('*').eq('raid_id', raidId)); },
+      // ----- Reservas suaves -----
+      async listSoftReserves(raidId) {
+        return must(await sb.from('soft_reserves').select('*').eq('raid_id', raidId).order('created_at'));
+      },
+      async addSoftReserve(row) { must(await sb.from('soft_reserves').insert(row)); },
+      async deleteSoftReserve(id) {
+        const rows = must(await sb.from('soft_reserves').delete().eq('id', id).select('id'));
+        if (!rows.length) throw new Error('No se pudo quitar: las reservas están cerradas o no es tuya.');
+      },
+      async lookupItem(id) {
+        const { data, error } = await sb.functions.invoke('armory', { body: { itemId: id, region: CFG.REGION || 'us' } });
+        if (error) throw new Error('No se pudo consultar a Blizzard.');
+        if (data && data.error) throw new Error(data.error);
+        return data;
+      },
+      async listAllAttendance() {
+        return must(await sb.from('attendance').select('*, raid:raids(id,title,instance,starts_at,status)'));
+      },
+      async listAttendanceByUser(userId) {
+        return must(await sb.from('attendance').select('*, raid:raids(id,title,instance,starts_at,status)').eq('user_id', userId));
+      },
+      async setAttendance(rows) {
+        must(await sb.from('attendance').upsert(rows.map((r) => ({ ...r, marked_by: S.uid })), { onConflict: 'raid_id,user_id' }));
+      },
+      async clearAttendance(raidId, userId) {
+        must(await sb.from('attendance').delete().eq('raid_id', raidId).eq('user_id', userId));
+      },
+      async listAdjustments(userId) {
+        return must(await sb.from('score_adjustments').select('*').eq('user_id', userId).order('created_at', { ascending: false }));
+      },
+      async addAdjustment(a) { must(await sb.from('score_adjustments').insert(a)); },
+      async deleteAdjustment(id) {
+        const rows = must(await sb.from('score_adjustments').delete().eq('id', id).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async listSignups(raidId) { return must(await sb.from('signups').select('*').eq('raid_id', raidId)); },
+      async saveSignup(s) {
+        must(await sb.from('signups').upsert(
+          { ...s, user_id: S.uid, updated_at: new Date().toISOString() },
+          { onConflict: 'raid_id,user_id' }));
+      },
+      onChange(cb) {
+        sb.channel('cambios-bd')
+          .on('postgres_changes', { event: '*', schema: 'public' }, () => cb())
+          .subscribe();
+      },
+      onAuthChange(cb) { sb.auth.onAuthStateChange((event) => cb(event)); },
+    };
+  }
+
+  let api;
+  try {
+    api = DEMO ? makeDemoApi() : makeSupabaseApi();
+  } catch (e) {
+    console.error(e);
+    $('#view').innerHTML = `<div class="panel"><h2>No se pudo iniciar</h2>
+      <p>Revisa que <code>config.js</code> tenga la URL y la key correctas de Supabase.</p>
+      <p class="muted small">${esc(errMsg(e))}</p></div>`;
+    return;
+  }
+
+  // =================================================================
+  //  ESTADO Y ARRANQUE
+  // =================================================================
+  const S = { uid: null, me: null };
+
+  async function boot() {
+    document.title = (CFG.CLAN_NAME || 'Clan') + ' · Raid Planner';
+    $('#clanName').textContent = CFG.CLAN_NAME || 'Raid Planner';
+    $('#demoBanner').hidden = !DEMO;
+
+    try {
+      S.uid = await api.session();
+    } catch (e) {
+      console.error(e);
+      S.uid = null;
+    }
+
+    if (!S.uid) return renderLogin();
+
+    S.me = await api.getProfile(S.uid).catch(() => null);
+    if (!S.me) {
+      $('#topbar').hidden = true;
+      $('#view').innerHTML = `<div class="panel login"><h2>Falta tu perfil</h2>
+        <p>Iniciaste sesión, pero la base de datos no creó tu perfil. Lo más probable es que falte ejecutar
+        <code>schema.sql</code> en Supabase (Fase 1).</p>
+        <button class="btn" data-action="logout">Cerrar sesión</button></div>`;
+      return;
+    }
+
+    renderShell();
+    if (!location.hash || location.hash === '#' || location.hash === '#/') location.hash = '#/inicio';
+    else route();
+  }
+
+  // Cambios en tiempo real: si estás escribiendo en un campo, se espera a que termines
+  let listening = false;
+  let pendingRefresh = false;
+  const typing = () => {
+    const a = document.activeElement;
+    return !!a && $('#view').contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+  };
+  function startListeners() {
+    if (listening) return;
+    listening = true;
+    window.addEventListener('hashchange', route);
+    api.onChange(debounce(async () => {
+      if (!S.uid) return;
+      S.me = (await api.getProfile(S.uid).catch(() => null)) || S.me;
+      renderUserBox();
+      if (typing()) { pendingRefresh = true; return; }
+      route();
+    }, 300));
+    document.addEventListener('focusout', () => setTimeout(() => {
+      if (pendingRefresh && !typing()) { pendingRefresh = false; route(); }
+    }, 300));
+    if (api.onAuthChange) {
+      api.onAuthChange((event) => { if (event === 'SIGNED_OUT') { S.uid = null; S.me = null; renderLogin(); } });
+    }
+  }
+
+  // =================================================================
+  //  PANTALLA DE INICIO DE SESIÓN
+  // =================================================================
+  async function renderLogin() {
+    $('#topbar').hidden = true;
+    const clan = esc(CFG.CLAN_NAME || 'nuestro clan');
+    let body;
+    if (DEMO) {
+      const users = await api.demoUsers();
+      body = `
+        <p class="muted">Estás en <strong>modo demo</strong>. Elige con qué usuario de ejemplo entrar
+        para probar los distintos permisos:</p>
+        <div class="demo-users">
+          ${users.map((u) => `<button class="btn" data-action="demo-login" data-id="${esc(u.id)}">
+            Entrar como ${esc(u.display_name)} &nbsp;${roleBadge(u.role)}</button>`).join('')}
+        </div>
+        <button class="btn small" data-action="demo-reset">Reiniciar datos de ejemplo</button>
+        <p class="muted small" style="margin-top:16px">Cuando pongas tus datos de Supabase en <code>config.js</code>,
+        aquí aparecerá el botón “Entrar con Discord”.</p>`;
+    } else {
+      body = `
+        <p class="muted">Inicia sesión con tu cuenta de Discord para ver las raids, inscribirte y armar tu perfil.</p>
+        <button class="btn discord" data-action="login">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.3 18.3 0 0 0-5.5 0L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18.1a19.9 19.9 0 0 0 6 3l1.3-2a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.6-13.7ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.4S6.8 10.5 8 10.5s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg>
+          Entrar con Discord
+        </button>`;
+    }
+    $('#view').innerHTML = `
+      <div class="login">
+        <div class="crest">⚔️</div>
+        <h1>${clan}</h1>
+        <p class="muted">Raid Planner</p>
+        <div class="panel">${body}</div>
+      </div>`;
+  }
+
+  // =================================================================
+  //  BARRA SUPERIOR Y MENÚ
+  // =================================================================
+  function renderShell() {
+    $('#topbar').hidden = false;
+    renderUserBox();
+    startListeners();
+  }
+
+  function renderUserBox() {
+    if (!S.me) return;
+    $('#userBox').innerHTML = `
+      <a href="#/perfil" class="player-cell">${avatarHtml(S.me)}<span class="name">${esc(S.me.display_name)}</span></a>
+      ${roleBadge(S.me.role)}
+      <button class="btn small" data-action="logout">Salir</button>`;
+  }
+
+  function setActiveNav(name) {
+    document.querySelectorAll('#nav a[data-route]').forEach((a) => {
+      a.classList.toggle('active', a.dataset.route === name);
+    });
+    $('#nav').classList.remove('open');
+    $('#menuBtn').setAttribute('aria-expanded', 'false');
+  }
+
+  // =================================================================
+  //  RUTAS (las pantallas)
+  // =================================================================
+  async function route() {
+    if (!S.uid) return;
+    const parts = (location.hash.replace(/^#\/?/, '') || 'inicio').split('/');
+    const name = parts[0];
+    setActiveNav(name === 'perfil' && parts[1] && parts[1] !== S.uid ? 'jugadores' : name === 'raid' ? 'calendario' : name === 'core' ? 'cores' : name);
+    try {
+      switch (name) {
+        case 'inicio':     return await viewHome();
+        case 'perfil':     return await viewProfile(parts[1] || S.uid);
+        case 'jugadores':  return await viewPlayers();
+        case 'calendario': return await viewCalendar(parts[1]);
+        case 'raid':       return await viewRaid(parts[1]);
+        case 'cores':      return await viewCores();
+        case 'core':       return await viewCore(parts[1]);
+        default:           location.hash = '#/inicio';
+      }
+    } catch (e) {
+      console.error(e);
+      $('#view').innerHTML = `<div class="panel"><h2>Algo salió mal</h2><p class="muted">${esc(errMsg(e))}</p></div>`;
+    }
+  }
+
+  function viewComing(icon, title, text) {
+    $('#view').innerHTML = `<div class="panel coming"><div class="icon">${icon}</div><h1>${esc(title)}</h1>
+      <p class="muted">${esc(text)}</p></div>`;
+  }
+
+  // ---------- Calendario ----------
+  async function viewCalendar(ym) {
+    const now = new Date();
+    let y = now.getFullYear(), m = now.getMonth();
+    if (/^\d{4}-\d{2}$/.test(ym || '')) { y = +ym.slice(0, 4); m = +ym.slice(5) - 1; }
+    const first = new Date(y, m, 1);
+    const offset = (first.getDay() + 6) % 7; // la semana empieza el lunes
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const weeks = Math.ceil((offset + daysInMonth) / 7);
+    const gridStart = new Date(y, m, 1 - offset);
+    const gridEnd = new Date(y, m, 1 - offset + weeks * 7);
+    const raids = await api.listRaids(gridStart.toISOString(), gridEnd.toISOString());
+
+    const byDay = {};
+    raids.forEach((r) => { const k = ymd(new Date(r.starts_at)); (byDay[k] = byDay[k] || []).push(r); });
+    const todayKey = ymd(now);
+    const leader = isLeader();
+
+    let cells = '';
+    for (let i = 0; i < weeks * 7; i++) {
+      const d = new Date(y, m, 1 - offset + i);
+      const k = ymd(d);
+      const out = d.getMonth() !== m;
+      const past = k < todayKey;
+      const list = byDay[k] || [];
+      cells += `
+        <div class="cal-day${out ? ' out' : ''}${k === todayKey ? ' today' : ''}">
+          <div class="cal-num"><span>${d.getDate()}</span>
+            ${leader && !past ? `<button class="cal-add" data-action="new-raid" data-date="${k}" title="Programar raid este día" aria-label="Programar raid el ${d.getDate()}">+</button>` : ''}
+          </div>
+          ${list.map((r) => `<a class="cal-raid st-${esc(r.status)}" href="#/raid/${esc(r.id)}" title="${esc(r.title)}">
+              <span class="t">${hm(new Date(r.starts_at))}</span> <span class="n">${esc(r.title)}</span></a>`).join('')}
+        </div>`;
+    }
+
+    const monthRaids = raids.filter((r) => new Date(r.starts_at).getMonth() === m);
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head">
+          <div class="cal-nav">
+            <a class="btn small" href="#/calendario/${ymKey(new Date(y, m - 1, 1))}" aria-label="Mes anterior">‹</a>
+            <h2>${cap(MONTHS[m])} ${y}</h2>
+            <a class="btn small" href="#/calendario/${ymKey(new Date(y, m + 1, 1))}" aria-label="Mes siguiente">›</a>
+            ${ymKey(now) !== ymKey(first) ? `<a class="btn small" href="#/calendario">Hoy</a>` : ''}
+          </div>
+          ${leader ? `<button class="btn primary" data-action="new-raid">+ Programar raid</button>` : ''}
+        </div>
+        <div class="cal">
+          ${WEEKDAYS.map((w) => `<div class="cal-wd">${w}</div>`).join('')}
+          ${cells}
+        </div>
+        <div class="cal-legend small muted">
+          ${Object.entries(RAID_STATUS).map(([k, s]) => `<span><i class="dot st-${k}"></i>${s.label}</span>`).join('')}
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Raids de ${MONTHS[m]}</h2></div>
+        ${monthRaids.length ? `<div class="raid-list">${monthRaids.map(raidRow).join('')}</div>`
+          : `<div class="empty">No hay raids programadas este mes.${leader ? ' Usa “Programar raid” para crear una.' : ''}</div>`}
+      </div>`;
+  }
+
+  function raidRow(r) {
+    const d = new Date(r.starts_at);
+    const st = RAID_STATUS[r.status] || RAID_STATUS.programada;
+    return `<a class="raid-row st-${esc(r.status)}" href="#/raid/${esc(r.id)}">
+      <div class="raid-date"><span class="day">${d.getDate()}</span><span class="mon">${MONTHS[d.getMonth()].slice(0, 3)}</span></div>
+      <div class="raid-info">
+        <div class="raid-title">${esc(r.title)}</div>
+        <div class="muted small">${fmtLongDate(d)} · ${hm(d)}${r.instance ? ' · ' + esc(r.instance) : ''}</div>
+      </div>
+      <span class="badge st-${esc(r.status)}">${st.icon} ${st.label}</span>
+    </a>`;
+  }
+
+  // ---------- Detalle de raid ----------
+  async function viewRaid(id) {
+    const [r, profiles, chars, signups, cores, attendance, reserves] = await Promise.all([
+      api.getRaid(id), api.listProfiles(), api.listCharacters(), api.listSignups(id), api.listCores(), api.listAttendance(id),
+      api.listSoftReserves(id)]);
+    if (!r) {
+      $('#view').innerHTML = `<div class="panel"><h2>Raid no encontrada</h2><a href="#/calendario">Volver al calendario</a></div>`;
+      return;
+    }
+    const core = cores.find((c) => c.id === r.core_id) || null;
+    const members = core ? await api.listCoreMembers(core.id) : [];
+    const pById = Object.fromEntries(profiles.map((p) => [p.id, p]));
+    const cById = Object.fromEntries(chars.map((c) => [c.id, c]));
+    const mainByUser = {};
+    chars.forEach((c) => { if (c.is_main) mainByUser[c.user_id] = c; });
+    const charOf = (s) => cById[s.character_id] || mainByUser[s.user_id] || null;
+
+    const d = new Date(r.starts_at);
+    const st = RAID_STATUS[r.status] || RAID_STATUS.programada;
+    const leader = isLeader();
+    const size = core ? core.size : 40;
+    const going = signups.filter((s) => s.status === 'voy');
+    const count = { tanque: 0, sanador: 0, dps: 0 };
+    going.forEach((s) => { const c = charOf(s); count[c ? c.role : 'dps']++; });
+
+    // Miembros del core que aún no responden
+    const answered = new Set(signups.map((s) => s.user_id));
+    const pendingUsers = [...new Set(members.map((mm) => cById[mm.character_id] && cById[mm.character_id].user_id).filter(Boolean))]
+      .filter((uid) => !answered.has(uid));
+
+    const mine = signups.find((s) => s.user_id === S.uid);
+    const myChars = chars.filter((c) => c.user_id === S.uid).sort((a, b) => (b.is_main - a.is_main) || a.name.localeCompare(b.name));
+    const myCharId = (mine && mine.character_id) || (myChars[0] && myChars[0].id);
+
+    const personHtml = (s) => {
+      const c = charOf(s), p = pById[s.user_id];
+      return `<div class="signup-row">
+        <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>` : ''}
+          <a class="muted small" href="#/perfil/${esc(s.user_id)}">${esc(p ? p.display_name : 'Jugador')}</a></div>
+        ${s.comment ? `<div class="small muted">💬 ${esc(s.comment)}</div>` : ''}
+      </div>`;
+    };
+    const roleGroup = (role) => {
+      const list = going.filter((s) => { const c = charOf(s); return (c ? c.role : 'dps') === role; });
+      return `<div class="role-col"><h3>${ROLES[role].icon} ${ROLES[role].label} (${list.length})</h3>
+        ${list.length ? list.map(personHtml).join('') : '<p class="muted small">Nadie todavía</p>'}</div>`;
+    };
+    const simpleList = (status) => {
+      const list = signups.filter((s) => s.status === status);
+      return list.length ? list.map(personHtml).join('') : '<p class="muted small">Nadie</p>';
+    };
+
+    $('#view').innerHTML = `
+      <p><a href="#/calendario/${ymKey(d)}" class="small">‹ Volver al calendario</a></p>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h1 style="margin-bottom:4px">${esc(r.title)}</h1>
+            <span class="badge st-${esc(r.status)}">${st.icon} ${st.label}</span>
+          </div>
+          ${leader ? `<div class="btn-row">
+            <button class="btn small" data-action="edit-raid" data-id="${esc(r.id)}">✏️ Editar</button>
+            ${r.status === 'programada' ? `
+              <button class="btn small" data-action="raid-status" data-status="completada" data-id="${esc(r.id)}">✅ Marcar completada</button>
+              <button class="btn small danger" data-action="raid-status" data-status="cancelada" data-id="${esc(r.id)}">Cancelar raid</button>`
+            : `<button class="btn small" data-action="raid-status" data-status="programada" data-id="${esc(r.id)}">↩️ Volver a programada</button>`}
+            <button class="btn small danger" data-action="del-raid" data-id="${esc(r.id)}">🗑️ Borrar</button>
+          </div>` : ''}
+        </div>
+        <div class="raid-facts">
+          <div><span class="muted small">Fecha</span><div>🗓️ ${fmtLongDate(d)}</div></div>
+          <div><span class="muted small">Hora</span><div>🕘 ${hm(d)} · ${fmtDuration(r.duration_min || 180)}</div></div>
+          <div><span class="muted small">Instancia</span><div>🏰 ${esc(r.instance || '—')}</div></div>
+          <div><span class="muted small">Core</span><div>👥 ${core ? esc(core.name) + ` (${core.size})` : 'Abierta a todos'}</div></div>
+        </div>
+        ${r.notes ? `<p class="raid-notes">📝 ${esc(r.notes)}</p>` : ''}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Mi inscripción</h2>
+          ${mine ? `<span class="badge">${SIGNUP_STATUS[mine.status].icon} ${SIGNUP_STATUS[mine.status].label}</span>` : ''}</div>
+        ${r.status !== 'programada' ? `<p class="muted">Esta raid está ${st.label.toLowerCase()}; ya no se puede cambiar la inscripción.</p>`
+        : !myChars.length ? `<p class="muted">Para inscribirte primero <a href="#/perfil">agrega un personaje en tu perfil</a>.</p>`
+        : `<div class="form-grid">
+            <div class="field"><label for="su-char">Personaje</label>
+              <select id="su-char">${myChars.map((c) => `<option value="${esc(c.id)}" ${c.id === myCharId ? 'selected' : ''}>
+                ${esc(c.name)} · ${esc(c.class)} ${ROLES[c.role].icon}</option>`).join('')}</select></div>
+            <div class="field"><label for="su-comment">Comentario (opcional)</label>
+              <input id="su-comment" maxlength="140" placeholder="Ej: llego 15 min tarde" value="${esc(mine ? mine.comment : '')}"></div>
+          </div>
+          <div class="signup-btns">
+            ${Object.entries(SIGNUP_STATUS).map(([k, s]) => `<button class="btn su-${k}${mine && mine.status === k ? ' active' : ''}"
+              data-action="signup" data-status="${k}" data-id="${esc(r.id)}">${s.icon} ${s.label}</button>`).join('')}
+          </div>
+          <p class="muted small" style="margin:8px 0 0">${mine ? 'Puedes cambiar tu respuesta cuando quieras.' : 'Elige una opción para responder.'}</p>`}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Inscritos: ${going.length}/${size}</h2>
+          <div class="role-counts">🛡️ ${count.tanque} · 💚 ${count.sanador} · ⚔️ ${count.dps}</div>
+        </div>
+        ${(() => {
+          // Aviso: inscritos sin la sintonía que pide esta instancia
+          const att = attuneForInstance(r.instance);
+          if (!att) return '';
+          const missing = going.map(charOf).filter((c) => c && !reqOf(c).attune.includes(att.id));
+          return missing.length ? `<div class="warnings" style="margin-bottom:12px">⚠️ Sin “${esc(att.label)}” (según su perfil): ${missing.map((c) => esc(c.name)).join(', ')}</div>` : '';
+        })()}
+        <div class="roles-grid">${roleGroup('tanque')}${roleGroup('sanador')}${roleGroup('dps')}</div>
+        <div class="roles-grid" style="margin-top:14px">
+          <div class="role-col"><h3>🤔 Tal vez (${signups.filter((s) => s.status === 'tal_vez').length})</h3>${simpleList('tal_vez')}</div>
+          <div class="role-col"><h3>❌ No pueden (${signups.filter((s) => s.status === 'no_puedo').length})</h3>${simpleList('no_puedo')}</div>
+          ${core ? `<div class="role-col"><h3>⏳ Aún no responden (${pendingUsers.length})</h3>
+            ${pendingUsers.length ? pendingUsers.map((uid) => {
+              const c = mainByUser[uid], p = pById[uid];
+              return `<div class="signup-row"><div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span> ` : ''}
+                <a class="muted small" href="#/perfil/${esc(uid)}">${esc(p ? p.display_name : 'Jugador')}</a></div></div>`;
+            }).join('') : '<p class="muted small">¡Todos respondieron!</p>'}</div>` : ''}
+        </div>
+      </div>
+
+      ${softResHtml(r, { reserves, leader, signups, myChars, pById, cById, mainByUser })}
+      ${leader ? waRaidPanel(r, { signups, members, attendance, core, pById, cById, mainByUser }) : ''}
+      ${attendanceHtml(r, { leader, signups, members, attendance, profiles, pById, cById, mainByUser })}`;
+  }
+
+  function waRaidPanel(r, ctx) {
+    Object.assign(waTexts, waRaidTexts(r, ctx));
+    const btn = (k, label, extra = '') => `<button class="btn wa-btn" data-action="wa" data-kind="${k}" ${extra}>${label}</button>`;
+    return `<div class="panel">
+      <div class="panel-head"><h2>📲 Avisar por WhatsApp</h2></div>
+      <div class="btn-row">
+        ${btn('anuncio', '📢 Anuncio')}
+        ${r.status === 'programada' ? btn('recordatorio', '⏰ Recordatorio') : ''}
+        ${ctx.attendance.length ? btn('asistencia', '✅ Asistencia') : ''}
+      </div>
+      <p class="muted small" style="margin:8px 0 0">Abre WhatsApp con el mensaje ya escrito; tú eliges el grupo y lo envías.${ctx.attendance.length ? '' : ' El mensaje de asistencia aparece cuando la marques.'}</p>
+    </div>`;
+  }
+
+  // =================================================================
+  //  WHATSAPP: plantillas de mensaje (sección 7 del plan)
+  // =================================================================
+  const SITE_URL = () => CFG.SITE_URL || (location.origin + location.pathname);
+  const waTexts = {}; // los mensajes de la pantalla actual, listos para enviar
+
+  // Nombre para los mensajes: el personaje principal (o el de la inscripción) y, si no hay, el nombre de Discord
+  const waName = (uid, ctx, charId) => {
+    const c = (charId && ctx.cById[charId]) || ctx.mainByUser[uid];
+    return c ? c.name : ((ctx.pById[uid] || {}).display_name || 'Jugador');
+  };
+  const waList = (arr) => (arr.length ? arr.join(', ') : '—');
+  const dayWord = (d) => {
+    const now = new Date();
+    const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) -
+      new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    return days === 0 ? 'hoy' : days === 1 ? 'mañana' : 'el ' + fmtLongDate(d).toLowerCase();
+  };
+  // Composición objetivo según el tamaño (para el "Faltan:")
+  const targetComp = (size) => {
+    const tanque = size >= 40 ? 4 : size >= 20 ? 3 : 2;
+    const sanador = Math.round(size * 0.25);
+    return { tanque, sanador, dps: size - tanque - sanador };
+  };
+
+  function waRaidTexts(r, ctx) {
+    const { signups, members, attendance, core } = ctx;
+    const d = new Date(r.starts_at);
+    const link = `${SITE_URL()}#/raid/${r.id}`;
+    const size = core ? core.size : 40;
+    const going = signups.filter((s) => s.status === 'voy');
+    const n = { tanque: 0, sanador: 0, dps: 0 };
+    going.forEach((s) => { const c = ctx.cById[s.character_id] || ctx.mainByUser[s.user_id]; n[c ? c.role : 'dps']++; });
+
+    const anuncio = [
+      `📢 *${r.title}*${r.instance ? ' – ' + r.instance : ''}`,
+      `🗓️ ${fmtLongDate(d)} a las ${hm(d)}`,
+      `Inscritos: ${going.length}/${size} · 🛡️${n.tanque} 💚${n.sanador} ⚔️${n.dps}`,
+      `Inscríbete aquí: ${link}`,
+    ].join('\n');
+
+    const answered = new Set(signups.map((s) => s.user_id));
+    const pendingUsers = [...new Set(members.map((m) => ctx.cById[m.character_id] && ctx.cById[m.character_id].user_id).filter(Boolean))]
+      .filter((u) => !answered.has(u));
+    const t = targetComp(size);
+    const missing = [['tanque', 'tanque', 'tanques'], ['sanador', 'sanador', 'sanadores'], ['dps', 'DPS', 'DPS']]
+      .map(([k, one, many]) => { const f = t[k] - n[k]; return f > 0 ? `${f} ${f === 1 ? one : many}` : null; }).filter(Boolean);
+    const recordatorio = [
+      `⏰ Recordatorio: *${r.title}* es ${dayWord(d)} a las ${hm(d)}`,
+      core ? `Aún no responden: ${waList(pendingUsers.map((u) => waName(u, ctx)))}`
+        : `Tal vez: ${waList(signups.filter((s) => s.status === 'tal_vez').map((s) => waName(s.user_id, ctx, s.character_id)))}`,
+      `Faltan: ${missing.length ? missing.join(', ') : '¡nada, estamos completos! 🎉'}`,
+      link,
+    ].join('\n');
+
+    const by = (st) => attendance.filter((a) => a.status === st).map((a) => {
+      const s = signups.find((x) => x.user_id === a.user_id);
+      return waName(a.user_id, ctx, s && s.character_id);
+    });
+    const asistencia = [
+      `✅ Asistencia – *${r.title}* (${d.toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })})`,
+      `Presentes: ${waList(by('presente'))}`,
+      `Tarde: ${waList(by('tarde'))}`,
+      `Faltaron: ${waList(by('falta'))}`,
+      `Justificados: ${waList(by('justificado'))}`,
+      `Ranking actualizado: ${SITE_URL()}#/inicio`,
+    ].join('\n');
+
+    return { anuncio, recordatorio, asistencia };
+  }
+
+  function waCoreText(core, members, cById) {
+    const nG = Math.max(core.size / 5, ...members.map((m) => m.group_no || 0));
+    const nm = (m) => cById[m.character_id].name;
+    const lines = [`🏰 Core *${core.name}* publicado`];
+    for (let i = 1; i <= nG; i++) {
+      const g = members.filter((m) => m.group_no === i);
+      if (g.length) lines.push(`G${i}: ${g.map(nm).join(', ')}`);
+    }
+    lines.push(`Suplentes: ${waList(members.filter((m) => !m.group_no).map(nm))}`);
+    lines.push(`${SITE_URL()}#/core/${core.id}`);
+    return lines.join('\n');
+  }
+
+  const WA_TITLES = { anuncio: '📢 Anuncio de raid', recordatorio: '⏰ Recordatorio', asistencia: '✅ Asistencia', core: '🏰 Core publicado' };
+
+  // Vista previa: se puede editar, copiar o abrir directo en WhatsApp
+  function openWhatsApp(kind) {
+    const text = waTexts[kind];
+    if (!text) return toast('No hay mensaje para enviar', 'error');
+    const waUrl = (t) => 'https://wa.me/?text=' + encodeURIComponent(t);
+    openModal(`
+      <h2>📲 ${WA_TITLES[kind] || 'WhatsApp'}</h2>
+      <p class="muted small" style="margin-top:0">Revisa el mensaje (puedes editarlo). Al abrir WhatsApp, elige el grupo del clan y envíalo.</p>
+      <textarea id="wa-text" rows="9" class="wa-text">${esc(text)}</textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cerrar</button>
+        <button type="button" class="btn" id="wa-copy">📋 Copiar</button>
+        <a class="btn wa-btn" id="wa-open" href="${esc(waUrl(text))}" target="_blank" rel="noopener">📲 Abrir WhatsApp</a>
+      </div>`, async () => false);
+    const ta = $('#wa-text'), open = $('#wa-open');
+    ta.addEventListener('input', () => { open.href = waUrl(ta.value); });
+    open.addEventListener('click', () => setTimeout(closeModal, 300));
+    $('#wa-copy').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); }
+      toast('Mensaje copiado', 'ok');
+    });
+  }
+
+  // =================================================================
+  //  RESERVAS SUAVES (Soft-Res) + exportación para el addon Gargul
+  // =================================================================
+  const QUALITY_COLOR = { POOR: '#9d9d9d', COMMON: '#ffffff', UNCOMMON: '#1eff00', RARE: '#0070dd', EPIC: '#a335ee', LEGENDARY: '#ff8000' };
+  const GARGUL_CLASS = { 'Guerrero': 'warrior', 'Paladín': 'paladin', 'Cazador': 'hunter', 'Pícaro': 'rogue', 'Sacerdote': 'priest',
+    'Chamán': 'shaman', 'Mago': 'mage', 'Brujo': 'warlock', 'Druida': 'druid' };
+  const wowheadUrl = (id) => `https://www.wowhead.com/classic/item=${id}`;
+  // Nombre completo como lo reconoce Gargul en WoW Forever ("Nombre Apellido")
+  const fullName = (c) => (c ? c.name + (c.surname ? ' ' + c.surname : '') : '');
+
+  // Acepta un link de Wowhead (…/item=19019/trueno-furioso…) o solo el número
+  function parseItemInput(text) {
+    const s = String(text || '').trim();
+    let m = s.match(/item[=/](\d+)(?:\/([a-z0-9-]+))?/i);
+    if (!m) m = s.match(/^(\d{1,7})$/);
+    if (!m) return null;
+    const slug = m[2] ? m[2].split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : null;
+    return { id: parseInt(m[1], 10), slugName: slug };
+  }
+
+  function softResHtml(r, ctx) {
+    const { reserves, leader, signups, myChars, pById, cById, mainByUser } = ctx;
+    const limit = r.sr_limit ?? 1;
+    if (!limit && !reserves.length) return '';
+    const open = r.status === 'programada' && !r.sr_locked && limit > 0;
+    const mine = reserves.filter((x) => x.user_id === S.uid);
+    const charOfRes = (x) => cById[x.character_id] || mainByUser[x.user_id] || null;
+    const itemLink = (x) => `<a class="item-link" href="${wowheadUrl(x.item_id)}" target="_blank" rel="noopener"
+      style="color:${QUALITY_COLOR[x.item_quality] || 'var(--gold-2)'}">[${esc(x.item_name)}]</a>`;
+
+    // Agrupar por ítem
+    const byItem = {};
+    reserves.forEach((x) => { (byItem[x.item_id] = byItem[x.item_id] || { item: x, list: [] }).list.push(x); });
+    const items = Object.values(byItem).sort((a, b) => b.list.length - a.list.length || a.item.item_name.localeCompare(b.item.item_name));
+    const players = new Set(reserves.map((x) => x.user_id)).size;
+
+    return `<div class="panel" id="reservas">
+      <div class="panel-head">
+        <h2>🎁 Reservas suaves</h2>
+        <div class="btn-row">
+          <span class="badge">${limit} por jugador</span>
+          ${r.sr_locked ? '<span class="badge st-cancelada">🔒 Cerradas</span>' : ''}
+          ${leader ? `
+            <button class="btn small" data-action="sr-lock" data-id="${esc(r.id)}">${r.sr_locked ? '🔓 Abrir' : '🔒 Cerrar'} reservas</button>
+            ${reserves.length ? `<button class="btn small primary" data-action="sr-export" data-id="${esc(r.id)}">📋 Exportar a Gargul</button>
+            <button class="btn small" data-action="sr-csv" data-id="${esc(r.id)}">⬇️ CSV</button>` : ''}` : ''}
+        </div>
+      </div>
+
+      ${limit > 0 ? `<div class="sr-mine">
+        <div class="small"><b>Mis reservas (${mine.length}/${limit}):</b>
+          ${mine.length ? mine.map((x) => `<span class="sr-tag">${itemLink(x)}${open || leader
+            ? ` <button class="sr-x" data-action="sr-del" data-id="${esc(x.id)}" title="Quitar reserva">✕</button>` : ''}</span>`).join(' ')
+          : '<span class="muted">ninguna</span>'}</div>
+        ${open && mine.length < limit ? (myChars.length ? `
+          <div class="sr-add">
+            <input id="sr-item" placeholder="Pega el link de Wowhead o escribe el ID del ítem" autocomplete="off">
+            <input id="sr-name" placeholder="Nombre del ítem" autocomplete="off" hidden>
+            <button class="btn primary" data-action="sr-add" data-id="${esc(r.id)}">🎁 Reservar</button>
+          </div>
+          <p class="small muted" id="sr-msg" style="margin:6px 0 0">Busca el ítem en <a href="https://www.wowhead.com/classic" target="_blank" rel="noopener">Wowhead</a> y copia su link (o el número de “item=”).</p>`
+          : '<p class="small muted">Agrega un personaje en tu perfil para poder reservar.</p>')
+        : !open ? `<p class="small muted">${r.sr_locked ? 'El líder cerró las reservas.' : 'Esta raid ya no acepta reservas.'}</p>` : ''}
+      </div>` : ''}
+
+      ${items.length ? `<div class="table-wrap" style="margin-top:12px"><table class="sr-table">
+        <thead><tr><th>Ítem</th><th class="num">#</th><th>Reservado por</th></tr></thead>
+        <tbody>${items.map(({ item, list }) => `<tr class="${list.length > 1 ? 'contested' : ''}">
+          <td class="wrap">${itemLink(item)} <span class="muted small">#${item.item_id}</span></td>
+          <td class="num">${list.length > 1 ? `<b class="gold">${list.length}</b>` : 1}</td>
+          <td class="wrap">${list.map((x) => { const c = charOfRes(x); return `<span class="sr-who">${c
+            ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>` : esc((pById[x.user_id] || {}).display_name || '?')}${leader && x.user_id !== S.uid
+            ? `<button class="sr-x" data-action="sr-del" data-id="${esc(x.id)}" title="Quitar reserva">✕</button>` : ''}</span>`; }).join(' ')}</td>
+        </tr>`).join('')}</tbody></table></div>
+        <p class="muted small" style="margin:8px 0 0">${reserves.length} reservas de ${players} jugadores · ${items.filter((i) => i.list.length > 1).length} ítems con competencia.</p>`
+      : '<p class="muted" style="margin-top:10px">Nadie ha reservado todavía.</p>'}
+    </div>`;
+  }
+
+  // zlib + base64 (lo que espera Gargul en /gl sr), usando la compresión que trae el navegador
+  async function zlibBase64(text) {
+    const cs = new CompressionStream('deflate');
+    const writer = cs.writable.getWriter();
+    writer.write(new TextEncoder().encode(text));
+    writer.close();
+    const bytes = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
+  async function openGargulExport(raidId) {
+    const [r, reserves, chars, profiles] = await Promise.all([api.getRaid(raidId), api.listSoftReserves(raidId), api.listCharacters(), api.listProfiles()]);
+    const cById = byId(chars), pById = byId(profiles);
+    const mainByUser = {}; chars.forEach((c) => { if (c.is_main) mainByUser[c.user_id] = c; });
+    const charOfRes = (x) => cById[x.character_id] || mainByUser[x.user_id] || null;
+
+    // Agrupar por personaje
+    const byPlayer = {};
+    reserves.forEach((x) => {
+      const c = charOfRes(x);
+      const name = c ? fullName(c) : (pById[x.user_id] || {}).display_name || 'Desconocido';
+      (byPlayer[name] = byPlayer[name] || { name, class: c ? GARGUL_CLASS[c.class] : 'priest', items: [] }).items.push(x.item_id);
+    });
+    const now = Math.floor(Date.now() / 1000);
+    const softres = {
+      metadata: { id: 'raidplanner-' + r.id, createdAt: now, updatedAt: now,
+        raidStartsAt: Math.floor(new Date(r.starts_at).getTime() / 1000), url: `${SITE_URL()}#/raid/${r.id}`, discordUrl: '', hidden: false },
+      softreserves: Object.values(byPlayer).map((p) => ({ name: p.name, class: p.class, note: '', plusOnes: 0, items: p.items.map((id) => ({ id })) })),
+      hardreserves: [],
+    };
+    const tmb = { wishlists: {} };
+    Object.values(byPlayer).forEach((p) => p.items.forEach((id, i) => {
+      (tmb.wishlists[String(id)] = tmb.wishlists[String(id)] || []).push(`${p.name}|${i + 1}|2`);
+    }));
+    let srString;
+    try { srString = await zlibBase64(JSON.stringify(softres)); } catch (_) { srString = null; }
+    const tmbString = JSON.stringify(tmb);
+
+    openModal(`
+      <h2>📋 Exportar a Gargul</h2>
+      <p class="muted small" style="margin-top:0">${esc(r.title)} · ${reserves.length} reservas de ${Object.keys(byPlayer).length} personajes. Copia uno de estos textos y pégalo en el juego.</p>
+      <div class="gx-block">
+        <div class="gx-head"><b>⭐ Soft-Res</b> <span class="muted small">(recomendado)</span></div>
+        <p class="small muted">En el juego escribe <code>/gl sr</code>, pega el texto y presiona <b>Import</b>.</p>
+        ${srString ? `<textarea class="gx-text" id="gx-sr" rows="3" readonly>${esc(srString)}</textarea>
+          <button type="button" class="btn small primary" data-copy="gx-sr">📋 Copiar Soft-Res</button>`
+          : '<p class="form-error">Tu navegador no puede comprimir el texto. Usa el formato TMB de abajo o actualiza el navegador.</p>'}
+      </div>
+      <div class="gx-block">
+        <div class="gx-head"><b>That's My BIS</b> <span class="muted small">(como lista de deseos)</span></div>
+        <p class="small muted">En el juego escribe <code>/gl tmb</code>, pega el texto y presiona <b>Import</b>.</p>
+        <textarea class="gx-text" id="gx-tmb" rows="3" readonly>${esc(tmbString)}</textarea>
+        <button type="button" class="btn small" data-copy="gx-tmb">📋 Copiar TMB</button>
+      </div>
+      <p class="muted small">Los nombres van como “Nombre Apellido”, igual que en WoW Forever. Si alguien no tiene apellido en su perfil, Gargul te pedirá emparejarlo con un miembro del grupo.</p>
+      <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cerrar</button></div>`, async () => false);
+    modalForm.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+      const ta = $('#' + b.dataset.copy);
+      try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); }
+      toast('Copiado. Pégalo en Gargul.', 'ok');
+    }));
+  }
+
+  // ---------- Asistencia de una raid ----------
+  function attendanceHtml(r, { leader, signups, members, attendance, profiles, pById, cById, mainByUser }) {
+    const attByUser = Object.fromEntries(attendance.map((a) => [a.user_id, a.status]));
+    const signByUser = Object.fromEntries(signups.map((s) => [s.user_id, s]));
+    const memberUsers = members.map((m) => cById[m.character_id] && cById[m.character_id].user_id).filter(Boolean);
+    const userIds = [...new Set([...signups.map((s) => s.user_id), ...memberUsers, ...attendance.map((a) => a.user_id)])]
+      .filter((u) => pById[u])
+      .sort((a, b) => pById[a].display_name.localeCompare(pById[b].display_name));
+    const counts = Object.fromEntries(Object.keys(ATT_STATUS).map((k) => [k, attendance.filter((a) => a.status === k).length]));
+    const countsHtml = Object.entries(ATT_STATUS).map(([k, s]) => `<span>${s.icon} ${s.label}: <b>${counts[k]}</b></span>`).join('');
+
+    const who = (uid) => {
+      const s = signByUser[uid];
+      const c = (s && cById[s.character_id]) || mainByUser[uid];
+      return `<div class="att-who">${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span> ` : ''}
+        <span class="muted small">${esc(pById[uid].display_name)}</span>
+        <span class="small muted">${s ? '· dijo ' + SIGNUP_STATUS[s.status].icon : '· no respondió'}</span></div>`;
+    };
+
+    if (!leader) {
+      if (!attendance.length) return '';
+      return `<div class="panel"><div class="panel-head"><h2>Asistencia</h2></div>
+        <div class="att-counts">${countsHtml}</div>
+        <div class="roles-grid" style="margin-top:12px">${Object.entries(ATT_STATUS).map(([k, s]) => {
+          const list = attendance.filter((a) => a.status === k && pById[a.user_id]);
+          return `<div class="role-col"><h3>${s.icon} ${s.label} (${list.length})</h3>
+            ${list.map((a) => `<div class="signup-row">${who(a.user_id)}</div>`).join('') || '<p class="muted small">Nadie</p>'}</div>`;
+        }).join('')}</div></div>`;
+    }
+
+    const others = profiles.filter((p) => !userIds.includes(p.id));
+    const unmarked = userIds.filter((u) => !attByUser[u]).length;
+    return `
+      <div class="panel" id="asistencia">
+        <div class="panel-head">
+          <h2>Asistencia</h2>
+          <div class="btn-row">
+            <button class="btn small" data-action="att-fill" data-id="${esc(r.id)}">🪄 Rellenar desde inscripciones</button>
+            ${attendance.length ? `<button class="btn small" data-action="csv-raid" data-id="${esc(r.id)}">⬇️ CSV</button>` : ''}
+          </div>
+        </div>
+        <div class="att-counts">${countsHtml}${unmarked ? `<span class="muted">· Sin marcar: <b>${unmarked}</b></span>` : ''}</div>
+        ${r.status === 'programada' && new Date(r.starts_at) > new Date() ? '<p class="muted small">Esta raid todavía no empieza; normalmente la asistencia se marca al terminar.</p>' : ''}
+        <div class="att-list">
+          ${userIds.length ? userIds.map((uid) => {
+            const cur = attByUser[uid];
+            return `<div class="att-row${cur ? '' : ' unmarked'}">
+              ${who(uid)}
+              <div class="att-btns">
+                ${Object.entries(ATT_STATUS).map(([k, s]) => `<button class="att-btn att-${k}${cur === k ? ' active' : ''}"
+                  data-action="att-set" data-id="${esc(r.id)}" data-user="${esc(uid)}" data-status="${k}" title="${s.label} (${fmtPts(s.pts)})">
+                  ${s.icon}<span> ${s.label}</span></button>`).join('')}
+                ${cur ? `<button class="att-btn att-clear" data-action="att-clear" data-id="${esc(r.id)}" data-user="${esc(uid)}" title="Quitar marca">✕</button>` : ''}
+              </div>
+            </div>`;
+          }).join('') : '<div class="empty">Nadie se ha inscrito todavía. Puedes agregar jugadores abajo.</div>'}
+        </div>
+        ${others.length ? `<div class="att-add">
+          <select class="att-add-sel" data-id="${esc(r.id)}" aria-label="Agregar jugador a la asistencia">
+            <option value="" selected disabled>+ Agregar otro jugador (vino sin inscribirse)</option>
+            ${others.map((p) => `<option value="${esc(p.id)}">${esc(p.display_name)}</option>`).join('')}
+          </select></div>` : ''}
+        <p class="muted small" style="margin:10px 0 0">Puntos: ✅ Presente +10 · ⏰ Tarde +5 · 📝 Justificado 0 · ❌ Falta −10.</p>
+      </div>`;
+  }
+
+  // ---------- Cores ----------
+  const byId = (arr) => Object.fromEntries(arr.map((x) => [x.id, x]));
+  const composition = (members, cById) => {
+    const n = { tanque: 0, sanador: 0, dps: 0 };
+    members.forEach((m) => { const c = cById[m.character_id]; if (c) n[c.role]++; });
+    return n;
+  };
+  const compHtml = (n) => `🛡️ ${n.tanque} · 💚 ${n.sanador} · ⚔️ ${n.dps}`;
+
+  async function viewCores() {
+    const [cores, all, chars, profiles] = await Promise.all([
+      api.listCores(), api.listAllCoreMembers(), api.listCharacters(), api.listProfiles()]);
+    const leader = isLeader();
+    const visible = leader ? cores : cores.filter((c) => c.published);
+    const cById = byId(chars), pById = byId(profiles);
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Cores (${visible.length})</h2>
+          ${leader ? `<button class="btn primary" data-action="new-core">+ Nuevo core</button>` : ''}
+        </div>
+        ${visible.length ? `<div class="grid cards">${visible.map((c) => {
+          const mem = all.filter((m) => m.core_id === c.id);
+          const inGroups = mem.filter((m) => m.group_no);
+          const lead = pById[c.leader_id];
+          return `<a class="core-card" href="#/core/${esc(c.id)}">
+            <div class="core-card-top"><h3>${esc(c.name)}</h3>
+              ${c.published ? '<span class="badge st-completada">📢 Publicado</span>' : '<span class="badge">🔒 Oculto</span>'}</div>
+            <div class="muted small">Core de ${c.size} · Líder: ${esc(lead ? lead.display_name : '—')}</div>
+            <div class="core-card-stats"><b>${inGroups.length}/${c.size}</b> en grupos · ${mem.length - inGroups.length} suplentes</div>
+            <div class="role-counts small">${compHtml(composition(inGroups, cById))}</div>
+          </a>`;
+        }).join('')}</div>`
+        : `<div class="empty">${leader ? 'Todavía no hay cores. Crea el primero con “+ Nuevo core”.' : 'Todavía no hay cores publicados.'}</div>`}
+      </div>`;
+  }
+
+  // Estado del editor de core (se mantiene entre actualizaciones en tiempo real)
+  const coreUI = { id: null, cls: '', role: '', q: '' };
+
+  async function viewCore(id) {
+    const [core, members, chars, profiles, stats] = await Promise.all([
+      api.getCore(id), api.listCoreMembers(id), api.listCharacters(), api.listProfiles(), api.listStats()]);
+    if (!core) {
+      $('#view').innerHTML = `<div class="panel"><h2>Core no encontrado</h2><a href="#/cores">Volver a Cores</a></div>`;
+      return;
+    }
+    const leader = isLeader();
+    if (!core.published && !leader) {
+      $('#view').innerHTML = `<div class="panel coming"><div class="icon">🔒</div><h2>${esc(core.name)}</h2>
+        <p class="muted">El raid líder todavía no publica este core.</p><a href="#/cores">Volver a Cores</a></div>`;
+      return;
+    }
+    if (coreUI.id !== id) Object.assign(coreUI, { id, cls: '', role: '', q: '' });
+
+    const cById = byId(chars), pById = byId(profiles);
+    const sByUser = Object.fromEntries(stats.map((s) => [s.user_id, s]));
+    const maxUsed = Math.max(0, ...members.map((m) => m.group_no || 0));
+    const nGroups = Math.max(core.size / 5, maxUsed);
+    const valid = members.filter((m) => cById[m.character_id]);
+    const groups = Array.from({ length: nGroups }, (_, i) => valid.filter((m) => m.group_no === i + 1));
+    const bench = valid.filter((m) => !m.group_no);
+    const inGroups = valid.filter((m) => m.group_no);
+    const comp = composition(inGroups, cById);
+    const lead = pById[core.leader_id];
+    waTexts.core = waCoreText(core, valid, cById);
+
+    // Avisos de composición
+    const warnings = [];
+    groups.forEach((g, i) => { if (g.length > 5) warnings.push(`El grupo ${i + 1} tiene ${g.length} jugadores (máximo 5).`); });
+    if (inGroups.length > core.size) warnings.push(`Hay ${inGroups.length} jugadores en grupos y el core es de ${core.size}.`);
+    if (inGroups.length && comp.tanque === 0) warnings.push('No hay tanques.');
+    const minHeal = Math.round(core.size * 0.2);
+    if (inGroups.length && comp.sanador < minHeal) warnings.push(`Pocos sanadores: hay ${comp.sanador} y se recomiendan al menos ${minHeal}.`);
+    const users = inGroups.map((m) => cById[m.character_id].user_id);
+    const dupes = [...new Set(users.filter((u, i) => users.indexOf(u) !== i))];
+    dupes.forEach((u) => warnings.push(`${(pById[u] || {}).display_name || 'Un jugador'} tiene más de un personaje en los grupos.`));
+
+    const moveOptions = (current) => [
+      ...Array.from({ length: nGroups }, (_, i) => (current === i + 1 ? '' : `<option value="${i + 1}">Grupo ${i + 1}</option>`)),
+      current == null ? '' : '<option value="bench">Suplentes</option>',
+    ].join('');
+
+    const chip = (m) => {
+      const c = cById[m.character_id], p = pById[c.user_id], r = ROLES[c.role];
+      return `<div class="core-chip" ${leader ? 'draggable="true"' : ''} data-char="${esc(c.id)}" style="--cls:${classColor(c.class)}">
+        <span class="role-ico" title="${r.label}">${r.icon}</span>
+        <span class="chip-main"><span class="chip-name">${esc(c.name)}</span>
+          <span class="chip-player">${esc(p ? p.display_name : '')}</span></span>
+        ${leader ? `<select class="move-sel" data-char="${esc(c.id)}" aria-label="Mover a ${esc(c.name)}">
+          <option value="" selected disabled>⇄</option>${moveOptions(m.group_no || null)}
+          <option value="remove">✕ Quitar del core</option></select>` : ''}
+      </div>`;
+    };
+
+    const groupBox = (g, i) => `
+      <div class="core-group" data-drop="${i + 1}">
+        <div class="cg-head"><span>Grupo ${i + 1}</span><span class="${g.length > 5 ? 'over' : 'muted'}">${g.length}/5</span></div>
+        ${g.map(chip).join('')}
+        ${leader && g.length < 5 ? '<div class="cg-empty">Arrastra aquí</div>' : ''}
+      </div>`;
+
+    $('#view').innerHTML = `
+      <p><a href="#/cores" class="small">‹ Volver a Cores</a></p>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h1 style="margin-bottom:4px">${esc(core.name)}</h1>
+            <span class="muted small">Core de ${core.size} · Líder: ${esc(lead ? lead.display_name : '—')}</span>
+            ${core.published ? '<span class="badge st-completada">📢 Publicado</span>' : '<span class="badge">🔒 Oculto</span>'}
+          </div>
+          ${leader ? `<div class="btn-row">
+            <button class="btn small ${core.published ? '' : 'primary'}" data-action="core-publish" data-id="${esc(core.id)}">${core.published ? '🔒 Ocultar' : '📢 Publicar'}</button>
+            ${core.published ? '<button class="btn small wa-btn" data-action="wa" data-kind="core">📲 WhatsApp</button>' : ''}
+            <button class="btn small" data-action="edit-core" data-id="${esc(core.id)}">✏️ Editar</button>
+            <button class="btn small danger" data-action="del-core" data-id="${esc(core.id)}">🗑️ Borrar</button>
+          </div>` : ''}
+        </div>
+        <div class="core-summary">
+          <div><b>${inGroups.length}/${core.size}</b> en grupos</div>
+          <div><b>${bench.length}</b> suplentes</div>
+          <div class="role-counts">${compHtml(comp)}</div>
+        </div>
+        ${leader && warnings.length ? `<div class="warnings">${warnings.map((w) => `<div>⚠️ ${esc(w)}</div>`).join('')}</div>` : ''}
+        ${leader && !warnings.length && inGroups.length ? '<div class="ok-note">✅ La composición se ve bien.</div>' : ''}
+      </div>
+
+      <div class="${leader ? 'core-editor' : ''}">
+        ${leader ? `<div class="panel roster" data-drop="remove">
+          <div class="panel-head"><h2>Jugadores</h2><span class="muted small" id="rosterCount"></span></div>
+          <div class="roster-filters">
+            <input id="cf-q" placeholder="Buscar nombre…" value="${esc(coreUI.q)}" autocomplete="off">
+            <select id="cf-class"><option value="">Todas las clases</option>${Object.keys(CLASSES).map((k) =>
+              `<option ${coreUI.cls === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+            <select id="cf-role"><option value="">Todos los roles</option>${Object.entries(ROLES).map(([k, r]) =>
+              `<option value="${k}" ${coreUI.role === k ? 'selected' : ''}>${r.icon} ${r.label}</option>`).join('')}</select>
+          </div>
+          <div id="rosterList" class="roster-list"></div>
+          <p class="muted small" style="margin:10px 0 0">Arrastra un jugador a un grupo, o usa “+ Agregar”. Para quitar a alguien, arrástralo de vuelta aquí.</p>
+        </div>` : ''}
+        <div>
+          <div class="core-groups">${groups.map(groupBox).join('')}</div>
+          <div class="panel core-bench" data-drop="bench">
+            <div class="cg-head"><span>🪑 Suplentes</span><span class="muted">${bench.length}</span></div>
+            <div class="bench-list">${bench.map(chip).join('') || '<div class="cg-empty">Nadie en la banca</div>'}</div>
+          </div>
+          ${coreReqHtml(valid.map((m) => cById[m.character_id]))}
+        </div>
+      </div>`;
+
+    if (!leader) return;
+
+    // Lista de jugadores disponibles (los que no están en este core), con filtros
+    const inCore = new Set(members.map((m) => m.character_id));
+    const pool = chars.filter((c) => !inCore.has(c.id));
+    const addOptions = Array.from({ length: nGroups }, (_, i) => `<option value="${i + 1}">Grupo ${i + 1}</option>`).join('') +
+      '<option value="bench">Suplentes</option>';
+    const renderRoster = () => {
+      const q = norm(coreUI.q);
+      const list = pool.filter((c) => (!coreUI.cls || c.class === coreUI.cls) && (!coreUI.role || c.role === coreUI.role) &&
+        (!q || norm(c.name).includes(q) || norm((pById[c.user_id] || {}).display_name).includes(q)))
+        .sort((a, b) => (b.is_main - a.is_main) || ((sByUser[b.user_id] || {}).score || 0) - ((sByUser[a.user_id] || {}).score || 0) || a.name.localeCompare(b.name));
+      $('#rosterCount').textContent = `${list.length} disponibles`;
+      $('#rosterList').innerHTML = list.length ? list.map((c) => {
+        const s = sByUser[c.user_id] || {}, p = pById[c.user_id], r = ROLES[c.role];
+        return `<div class="roster-row" draggable="true" data-char="${esc(c.id)}" style="--cls:${classColor(c.class)}">
+          <div class="rr-info">
+            <div><span class="role-ico">${r.icon}</span> <span class="cls">${esc(c.name)}</span>
+              <span class="muted small">${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''}</span>${c.is_main ? ' <span class="muted small">★</span>' : ''}</div>
+            <div class="muted small">${esc(p ? p.display_name : '')} · ⭐ ${esc(s.score ?? 0)} · ${s.asistencia_pct == null ? 'sin asistencia' : s.asistencia_pct + '% asist.'}</div>
+          </div>
+          <select class="add-sel" data-char="${esc(c.id)}" aria-label="Agregar a ${esc(c.name)}">
+            <option value="" selected disabled>+ Agregar</option>${addOptions}</select>
+        </div>`;
+      }).join('') : '<div class="empty">No hay jugadores con esos filtros.</div>';
+    };
+    renderRoster();
+    $('#cf-q').addEventListener('input', (e) => { coreUI.q = e.target.value; renderRoster(); });
+    $('#cf-class').addEventListener('change', (e) => { coreUI.cls = e.target.value; renderRoster(); });
+    $('#cf-role').addEventListener('change', (e) => { coreUI.role = e.target.value; renderRoster(); });
+  }
+
+  // Mover un personaje dentro del core: número de grupo, 'bench' (suplentes) o 'remove' (quitar)
+  async function moveInCore(charId, target) {
+    if (!coreUI.id || !charId || !target) return;
+    try {
+      if (target === 'remove') await api.removeCoreMember(coreUI.id, charId);
+      else await api.setCoreMember(coreUI.id, charId, target === 'bench' ? null : parseInt(target, 10));
+      pendingRefresh = false;
+      route();
+    } catch (err) {
+      console.error(err);
+      toast(errMsg(err), 'error');
+      route();
+    }
+  }
+
+  // Arrastrar y soltar (computador); en el celular se usan los selectores
+  document.addEventListener('dragstart', (e) => {
+    const el = e.target.closest && e.target.closest('[draggable="true"][data-char]');
+    if (!el) return;
+    e.dataTransfer.setData('text/plain', el.dataset.char);
+    e.dataTransfer.effectAllowed = 'move';
+    el.classList.add('dragging');
+  });
+  document.addEventListener('dragend', (e) => {
+    const el = e.target.closest && e.target.closest('[data-char]');
+    if (el) el.classList.remove('dragging');
+    document.querySelectorAll('.drop-over').forEach((z) => z.classList.remove('drop-over'));
+  });
+  document.addEventListener('dragover', (e) => {
+    const zone = e.target.closest && e.target.closest('[data-drop]');
+    if (!zone) return;
+    e.preventDefault();
+    document.querySelectorAll('.drop-over').forEach((z) => { if (z !== zone) z.classList.remove('drop-over'); });
+    zone.classList.add('drop-over');
+  });
+  document.addEventListener('drop', (e) => {
+    const zone = e.target.closest && e.target.closest('[data-drop]');
+    if (!zone) return;
+    e.preventDefault();
+    zone.classList.remove('drop-over');
+    moveInCore(e.dataTransfer.getData('text/plain'), zone.dataset.drop);
+  });
+  document.addEventListener('change', async (e) => {
+    const t = e.target;
+    if (!t.closest) return;
+    const sel = t.closest('.move-sel, .add-sel');
+    if (sel) return moveInCore(sel.dataset.char, sel.value);
+    try {
+      // Agregar a la asistencia a alguien que no estaba inscrito
+      if (t.matches('.att-add-sel') && t.value) {
+        await api.setAttendance([{ raid_id: t.dataset.id, user_id: t.value, status: 'presente' }]);
+        toast('Jugador agregado como presente', 'ok');
+        pendingRefresh = false; route();
+      }
+      // Cambiar el permiso de un jugador (solo admin)
+      if (t.matches('.role-sel')) {
+        const p = await api.getProfile(t.dataset.user);
+        const ok = await askConfirm(`${p.display_name} pasará a ser ${USER_ROLES[t.value]}.`, { title: '¿Cambiar permiso?', ok: 'Cambiar' });
+        if (!ok) { t.value = p.role; return; }
+        await api.updateProfile(t.dataset.user, { role: t.value });
+        toast('Permiso actualizado', 'ok');
+        pendingRefresh = false; route();
+      }
+    } catch (err) {
+      console.error(err);
+      toast(errMsg(err), 'error');
+      route();
+    }
+  });
+
+  // ---------- Ajuste manual de puntaje (solo líder) ----------
+  async function openAdjustForm(userId) {
+    const p = await api.getProfile(userId);
+    if (!p) return toast('Jugador no encontrado', 'error');
+    openModal(`
+      <h2>± Ajustar puntaje</h2>
+      <p class="muted" style="margin-top:0">Jugador: <b>${esc(p.display_name)}</b></p>
+      <div class="quick-pts">${[-10, -5, 5, 10].map((n) =>
+        `<button type="button" class="btn small ${n < 0 ? 'danger' : ''}" data-pts="${n}">${fmtPts(n)}</button>`).join('')}</div>
+      <div class="form-grid">
+        <div class="field"><label for="a-pts">Puntos (negativo para descontar)</label>
+          <input id="a-pts" name="points" type="number" step="1" required placeholder="Ej: 5 o -10"></div>
+        <div class="field full"><label for="a-reason">Motivo</label>
+          <input id="a-reason" name="reason" maxlength="140" required placeholder="Ej: trajo consumibles para todos"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">Guardar ajuste</button>
+      </div>`,
+    async (fd) => {
+      const points = parseInt(fd.get('points'), 10);
+      const reason = String(fd.get('reason') || '').trim();
+      if (!points) { $('#formError').textContent = 'Escribe cuántos puntos (distinto de 0).'; return false; }
+      if (!reason) { $('#formError').textContent = 'Escribe el motivo del ajuste.'; return false; }
+      await api.addAdjustment({ user_id: userId, points, reason });
+      toast(`Ajuste de ${fmtPts(points)} guardado`, 'ok');
+      route();
+    });
+    modalForm.querySelectorAll('[data-pts]').forEach((b) =>
+      b.addEventListener('click', () => { $('#a-pts').value = b.dataset.pts; $('#a-reason').focus(); }));
+  }
+
+  async function openCoreForm(id) {
+    const profiles = await api.listProfiles();
+    const leaders = profiles.filter((p) => p.role === 'lider' || p.role === 'admin');
+    let c = { name: '', size: 40, leader_id: S.uid };
+    if (id) {
+      c = await api.getCore(id);
+      if (!c) return toast('Core no encontrado', 'error');
+    }
+    openModal(`
+      <h2>${id ? 'Editar core' : 'Nuevo core'}</h2>
+      <div class="form-grid">
+        <div class="field full"><label for="c-name">Nombre</label>
+          <input id="c-name" name="name" maxlength="40" required placeholder="Ej: Core Principal" value="${esc(c.name)}"></div>
+        <div class="field"><label for="c-size">Tamaño</label>
+          <select id="c-size" name="size">${[10, 20, 40].map((n) =>
+            `<option value="${n}" ${n === c.size ? 'selected' : ''}>${n} jugadores (${n / 5} grupos)</option>`).join('')}</select></div>
+        <div class="field"><label for="c-leader">Raid líder</label>
+          <select id="c-leader" name="leader_id">${leaders.map((p) =>
+            `<option value="${esc(p.id)}" ${p.id === c.leader_id ? 'selected' : ''}>${esc(p.display_name)}</option>`).join('')}</select></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">${id ? 'Guardar' : 'Crear core'}</button>
+      </div>`,
+    async (fd) => {
+      const name = String(fd.get('name') || '').trim();
+      if (!name) { $('#formError').textContent = 'Escribe un nombre para el core.'; return false; }
+      const data = { name, size: parseInt(fd.get('size'), 10), leader_id: fd.get('leader_id') || null };
+      if (id) data.id = id;
+      const savedId = await api.saveCore(data);
+      toast(id ? 'Core actualizado' : 'Core creado', 'ok');
+      if (location.hash === '#/core/' + savedId) route(); else location.hash = '#/core/' + savedId;
+    });
+  }
+
+  // ---------- Inicio: dashboard ----------
+  async function viewHome() {
+    const now = new Date();
+    const from = new Date(now.getTime() - 3 * 3600 * 1000);   // incluye raids que empezaron hace poco
+    const to = new Date(now.getTime() + 60 * 24 * 3600 * 1000);
+    const [raids, profiles, chars, stats, cores, allMembers] = await Promise.all([
+      api.listRaids(from.toISOString(), to.toISOString()), api.listProfiles(), api.listCharacters(),
+      api.listStats(), api.listCores(), api.listAllCoreMembers()]);
+    const upcoming = raids.filter((r) => r.status === 'programada' &&
+      new Date(r.starts_at).getTime() + (r.duration_min || 180) * 60000 > now.getTime());
+    const next = upcoming[0] || null;
+    const [signups, nextCore] = next ? await Promise.all([
+      api.listSignups(next.id), next.core_id ? api.getCore(next.core_id) : null]) : [[], null];
+
+    const pById = byId(profiles), cById = byId(chars);
+    const mainByUser = {};
+    chars.forEach((c) => { if (c.is_main) mainByUser[c.user_id] = c; });
+    const sBy = Object.fromEntries(stats.map((s) => [s.user_id, s]));
+    const myChars = chars.filter((c) => c.user_id === S.uid).sort((a, b) => (b.is_main - a.is_main) || a.name.localeCompare(b.name));
+    const myMain = mainByUser[S.uid];
+    const mySt = sBy[S.uid] || {};
+    const nameHtml = (c) => (c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>` : '');
+
+    // --- Próxima raid ---
+    let nextHtml;
+    if (!next) {
+      nextHtml = `<div class="panel dash-next"><h2>Próxima raid</h2>
+        <div class="empty">No hay raids programadas.${isLeader() ? ' <a href="#/calendario">Programa una en el calendario</a>.' : ''}</div></div>`;
+    } else {
+      const d = new Date(next.starts_at);
+      const going = signups.filter((s) => s.status === 'voy');
+      const n = { tanque: 0, sanador: 0, dps: 0 };
+      going.forEach((s) => { const c = cById[s.character_id] || mainByUser[s.user_id]; n[c ? c.role : 'dps']++; });
+      const mine = signups.find((s) => s.user_id === S.uid);
+      const size = nextCore ? nextCore.size : 40;
+      const diffH = (d - now) / 3600000;
+      const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) -
+        new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000); // días de calendario
+      const when = diffH < 0 ? '🔴 En curso' : days === 0 ? '¡Hoy!' : days === 1 ? 'Mañana' : `En ${days} días`;
+      const pct = Math.min(100, Math.round((going.length / size) * 100));
+      nextHtml = `
+        <div class="panel dash-next">
+          <div class="panel-head"><h2>Próxima raid</h2><span class="badge st-programada">${when}</span></div>
+          <a class="next-title" href="#/raid/${esc(next.id)}">${esc(next.title)}</a>
+          <div class="muted">🗓️ ${fmtLongDate(d)} · 🕘 ${hm(d)}${next.instance ? ' · 🏰 ' + esc(next.instance) : ''}${nextCore ? ' · 👥 ' + esc(nextCore.name) : ''}</div>
+          <div class="next-bar" title="${going.length} de ${size}"><div style="width:${pct}%"></div></div>
+          <div class="next-counts"><b>${going.length}/${size}</b> van · 🛡️ ${n.tanque} · 💚 ${n.sanador} · ⚔️ ${n.dps}
+            <span class="muted small">· 🤔 ${signups.filter((s) => s.status === 'tal_vez').length} tal vez</span></div>
+          ${myChars.length ? `
+            <div class="quick-signup">
+              <select id="su-char" aria-label="Personaje">${myChars.map((c) =>
+                `<option value="${esc(c.id)}" ${(mine ? mine.character_id === c.id : c.is_main) ? 'selected' : ''}>${esc(c.name)} ${ROLES[c.role].icon}</option>`).join('')}</select>
+              ${Object.entries(SIGNUP_STATUS).map(([k, s]) => `<button class="btn su-${k}${mine && mine.status === k ? ' active' : ''}"
+                data-action="signup" data-status="${k}" data-id="${esc(next.id)}">${s.icon} ${s.label}</button>`).join('')}
+            </div>`
+          : `<p class="muted small">Para inscribirte, <a href="#/perfil">agrega un personaje</a>.</p>`}
+          <a class="small" href="#/raid/${esc(next.id)}">Ver detalle e inscritos ›</a>
+        </div>`;
+    }
+
+    // --- Próximas raids ---
+    const rest = upcoming.slice(next ? 1 : 0, (next ? 1 : 0) + 5);
+    const upcomingHtml = `<div class="panel"><div class="panel-head"><h2>Próximas raids</h2><a class="small" href="#/calendario">Calendario ›</a></div>
+      ${rest.length ? `<div class="raid-list">${rest.map(raidRow).join('')}</div>` : '<p class="muted">No hay más raids programadas.</p>'}</div>`;
+
+    // --- Mi resumen ---
+    const summaryHtml = `<div class="panel dash-me">
+      <div class="panel-head"><h2>Mi resumen</h2><a class="small" href="#/perfil">Mi perfil ›</a></div>
+      <div class="me-main">${myMain ? `${nameHtml(myMain)} <span class="muted small">${esc(myMain.class)}${myMain.spec ? ' ' + esc(myMain.spec) : ''} · ${ROLES[myMain.role].icon}</span>`
+        : '<span class="muted">Sin personaje principal. <a href="#/perfil">Agrega uno</a>.</span>'}</div>
+      <div class="grid stats" style="margin-top:10px">
+        <div class="stat"><div class="value">${esc(mySt.score ?? 0)}</div><div class="label">Puntaje</div></div>
+        <div class="stat"><div class="value">${mySt.asistencia_pct == null ? '—' : esc(mySt.asistencia_pct) + '%'}</div><div class="label">Asistencia</div></div>
+      </div></div>`;
+
+    // --- Ranking ---
+    const ranking = profiles.map((p) => ({ p, s: sBy[p.id] || {}, m: mainByUser[p.id] }))
+      .sort((a, b) => (b.s.score || 0) - (a.s.score || 0) || (b.s.asistencia_pct ?? -1) - (a.s.asistencia_pct ?? -1)).slice(0, 10);
+    const rankingHtml = `<div class="panel"><div class="panel-head"><h2>Ranking</h2><a class="small" href="#/jugadores">Ver todos ›</a></div>
+      <ol class="rank-list">${ranking.map(({ p, s, m }, i) => `<li class="${p.id === S.uid ? 'me' : ''}">
+        <span class="rk">${i < 3 && (s.score || 0) > 0 ? ['🥇', '🥈', '🥉'][i] : i + 1}</span>
+        <a href="#/perfil/${esc(p.id)}" class="rk-name">${m ? nameHtml(m) : esc(p.display_name)}
+          ${m ? `<span class="muted small">${esc(p.display_name)}</span>` : ''}</a>
+        <span class="rk-pct muted small">${s.asistencia_pct == null ? '—' : esc(s.asistencia_pct) + '%'}</span>
+        <b class="rk-score ${(s.score || 0) < 0 ? 'neg' : 'gold'}">${esc(s.score ?? 0)}</b>
+      </li>`).join('')}</ol></div>`;
+
+    // --- Cores publicados ---
+    const pubCores = cores.filter((c) => c.published);
+    const coresHtml = pubCores.length ? pubCores.map((core) => {
+      const mem = allMembers.filter((m) => m.core_id === core.id && cById[m.character_id]);
+      const nG = Math.max(core.size / 5, ...mem.map((m) => m.group_no || 0));
+      const bench = mem.filter((m) => !m.group_no);
+      return `<div class="panel">
+        <div class="panel-head"><h2>🏰 ${esc(core.name)}</h2><a class="small" href="#/core/${esc(core.id)}">Ver core ›</a></div>
+        <div class="dash-groups">${Array.from({ length: nG }, (_, i) => {
+          const g = mem.filter((m) => m.group_no === i + 1);
+          return `<div class="dash-group"><div class="dg-head">G${i + 1}</div>
+            ${g.map((m) => `<div class="dg-name">${ROLES[cById[m.character_id].role].icon} ${nameHtml(cById[m.character_id])}</div>`).join('') || '<div class="muted small">—</div>'}</div>`;
+        }).join('')}</div>
+        ${bench.length ? `<div class="small" style="margin-top:8px"><span class="muted">🪑 Suplentes:</span> ${bench.map((m) => nameHtml(cById[m.character_id])).join(', ')}</div>` : ''}
+      </div>`;
+    }).join('') : '<div class="panel"><h2>Cores</h2><p class="muted">Todavía no hay cores publicados.</p></div>';
+
+    $('#view').innerHTML = `
+      <h1>¡Hola, ${esc(S.me.display_name)}!</h1>
+      <div class="dash">
+        <div class="dash-a">${nextHtml}</div>
+        <div class="dash-b">${summaryHtml}${rankingHtml}</div>
+        <div class="dash-c">${upcomingHtml}${coresHtml}</div>
+      </div>`;
+  }
+
+  function statsHtml(st) {
+    st = st || {};
+    const pct = st.asistencia_pct == null ? '—' : st.asistencia_pct + '%';
+    return `<div class="grid stats">
+      <div class="stat"><div class="value">${esc(st.score ?? 0)}</div><div class="label">Puntaje</div></div>
+      <div class="stat"><div class="value">${esc(pct)}</div><div class="label">Asistencia</div></div>
+      <div class="stat"><div class="value">${esc(st.presente ?? 0)}</div><div class="label">Presente</div></div>
+      <div class="stat"><div class="value">${esc(st.tarde ?? 0)}</div><div class="label">Tarde</div></div>
+      <div class="stat"><div class="value">${esc(st.falta ?? 0)}</div><div class="label">Falta</div></div>
+      <div class="stat"><div class="value">${esc(st.justificado ?? 0)}</div><div class="label">Justificado</div></div>
+    </div>`;
+  }
+
+  // ---------- Perfil ----------
+  async function viewProfile(id) {
+    const [p, chars, st, history, adjustments, profiles] = await Promise.all([api.getProfile(id), api.listCharacters(id),
+      api.getStats(id), api.listAttendanceByUser(id), api.listAdjustments(id), api.listProfiles()]);
+    const pById = byId(profiles);
+    history.sort((a, b) => ((b.raid && b.raid.starts_at) || '').localeCompare((a.raid && a.raid.starts_at) || ''));
+    if (!p) {
+      $('#view').innerHTML = `<div class="panel"><h2>Jugador no encontrado</h2><a href="#/jugadores">Volver a Jugadores</a></div>`;
+      return;
+    }
+    const own = id === S.uid;
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="profile-head">
+          ${avatarHtml(p, 'lg')}
+          <div class="info">
+            <h1>${esc(p.display_name)}</h1>
+            ${roleBadge(p.role)}
+          </div>
+          ${own ? `<button class="btn small" data-action="edit-name">✏️ Cambiar nombre</button>` : ''}
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Estadísticas</h2></div>
+        ${statsHtml(st)}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Personajes</h2>
+          ${own ? `<button class="btn primary" data-action="new-char">+ Agregar personaje</button>` : ''}
+        </div>
+        ${chars.length ? `<div class="grid cards">${chars.map((c) => charCard(c, own)).join('')}</div>`
+          : `<div class="empty">${own ? 'Todavía no tienes personajes. ¡Agrega el primero!' : 'Este jugador aún no tiene personajes.'}</div>`}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Historial de asistencia</h2></div>
+        ${history.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>Fecha</th><th>Raid</th><th>Asistencia</th><th class="num">Puntos</th></tr></thead>
+          <tbody>${history.map((h) => {
+            const s = ATT_STATUS[h.status];
+            const d = h.raid ? new Date(h.raid.starts_at) : null;
+            return `<tr>
+              <td>${d ? esc(d.toLocaleDateString('es-CL')) : '—'}</td>
+              <td>${h.raid ? `<a href="#/raid/${esc(h.raid.id)}">${esc(h.raid.title)}</a>` : '<span class="muted">Raid borrada</span>'}</td>
+              <td><span class="att-tag att-${esc(h.status)}">${s.icon} ${s.label}</span></td>
+              <td class="num">${fmtPts(s.pts)}</td></tr>`;
+          }).join('')}</tbody></table></div>`
+          : '<p class="muted">Todavía no hay asistencia marcada.</p>'}
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Ajustes de puntaje</h2>
+          ${isLeader() ? `<button class="btn small" data-action="adjust" data-user="${esc(p.id)}">± Ajustar puntaje</button>` : ''}</div>
+        ${adjustments.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>Fecha</th><th class="num">Puntos</th><th>Motivo</th><th>Por</th>${isLeader() ? '<th></th>' : ''}</tr></thead>
+          <tbody>${adjustments.map((a) => `<tr>
+            <td>${esc(new Date(a.created_at).toLocaleDateString('es-CL'))}</td>
+            <td class="num"><b class="${a.points < 0 ? 'neg' : 'gold'}">${fmtPts(a.points)}</b></td>
+            <td class="wrap">${esc(a.reason)}</td>
+            <td class="muted">${esc((pById[a.created_by] || {}).display_name || '—')}</td>
+            ${isLeader() ? `<td><button class="btn small danger" data-action="del-adj" data-id="${esc(a.id)}" title="Borrar ajuste">✕</button></td>` : ''}
+          </tr>`).join('')}</tbody></table></div>`
+          : '<p class="muted">Sin ajustes manuales.</p>'}
+      </div>`;
+  }
+
+  function charCard(c, own) {
+    const role = ROLES[c.role] || { icon: '', label: c.role };
+    const profs = (c.professions || []).filter(Boolean);
+    return `
+      <div class="char-card" style="--cls:${classColor(c.class)}">
+        <div class="char-top">
+          <span class="char-name">${esc(c.name)}${c.surname ? ` <span class="char-surname">${esc(c.surname)}</span>` : ''}</span>
+          <span>${c.armory_synced_at ? `<span class="badge" title="Datos del Armory de Blizzard">🔒 Armory</span> ` : ''}${c.is_main ? `<span class="badge main">★ Principal</span>` : ''}</span>
+        </div>
+        ${c.guild ? `<div class="char-meta">&lt;${esc(c.guild)}&gt;</div>` : ''}
+        <div class="char-meta">Nivel ${esc(c.level)}${c.race ? ' · ' + esc(c.race) : ''} · ${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''} · ${role.icon} ${esc(role.label)}</div>
+        <div class="char-meta">${c.item_level ? 'Nivel de objeto ' + esc(c.item_level) : 'Nivel de objeto —'}${profs.length ? ' · ' + profs.map(esc).join(', ') : ''}</div>
+        ${reqBadges(c)}
+        ${own ? `<div class="char-actions">
+          <button class="btn small" data-action="edit-char" data-id="${esc(c.id)}">Editar</button>
+          <button class="btn small" data-action="edit-req" data-id="${esc(c.id)}">🗝️ Requisitos</button>
+          ${c.is_main ? '' : `<button class="btn small" data-action="main-char" data-id="${esc(c.id)}">★ Marcar principal</button>`}
+          <button class="btn small danger" data-action="del-char" data-id="${esc(c.id)}">Borrar</button>
+        </div>` : ''}
+      </div>`;
+  }
+
+  // Insignias de requisitos en la tarjeta del personaje
+  function reqBadges(c) {
+    const r = reqOf(c);
+    const att = REQ_ATTUNE.filter((a) => r.attune.includes(a.id));
+    const keys = REQ_KEYS.filter((k) => r.keys.includes(k.id));
+    const res = REQ_RESIST.filter((x) => r.resist[x.id] > 0);
+    if (!att.length && !keys.length && !res.length) return '';
+    return `<div class="req-badges">
+      ${att.map((a) => `<span class="req-chip att" title="${esc(a.label)}">🗝️ ${esc(a.short)}</span>`).join('')}
+      ${keys.map((k) => `<span class="req-chip key" title="${esc(k.label)}">🔑 ${esc(k.short)}</span>`).join('')}
+      ${res.map((x) => `<span class="req-chip res" title="Resistencia a ${x.label}">${x.icon} ${esc(r.resist[x.id])}</span>`).join('')}
+    </div>`;
+  }
+
+  // Formulario de requisitos (lo llena el dueño del personaje)
+  async function openReqForm(charId) {
+    const mine = await api.listCharacters(S.uid);
+    const c = mine.find((x) => x.id === charId);
+    if (!c) return toast('Personaje no encontrado', 'error');
+    const r = reqOf(c);
+    const check = (group, item, on) => `<label class="req-check"><input type="checkbox" name="${group}" value="${item.id}" ${on ? 'checked' : ''}> ${esc(item.label)}</label>`;
+    openModal(`
+      <h2>🗝️ Requisitos de ${esc(c.name)}</h2>
+      <h3 class="req-h">Sintonías</h3>
+      <div class="req-grid">${REQ_ATTUNE.map((a) => check('attune', a, r.attune.includes(a.id))).join('')}</div>
+      <h3 class="req-h">Llaves y objetos</h3>
+      <div class="req-grid">${REQ_KEYS.map((k) => check('keys', k, r.keys.includes(k.id))).join('')}</div>
+      <h3 class="req-h">Resistencias (con tu equipo de resistencia puesto)</h3>
+      <div class="req-res">${REQ_RESIST.map((x) => `<div class="field"><label for="res-${x.id}">${x.icon} ${x.label}</label>
+        <input id="res-${x.id}" name="res-${x.id}" type="number" min="0" max="999" value="${esc(r.resist[x.id] || '')}" placeholder="0"></div>`).join('')}</div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>`,
+    async (fd) => {
+      const resist = {};
+      REQ_RESIST.forEach((x) => { const v = parseInt(fd.get('res-' + x.id), 10); if (v > 0) resist[x.id] = v; });
+      await api.saveCharacter({ id: c.id, requirements: { attune: fd.getAll('attune'), keys: fd.getAll('keys'), resist } });
+      toast('Requisitos guardados', 'ok');
+      route();
+    });
+  }
+
+  // Tabla de requisitos de los miembros de un core (para el líder y el clan)
+  function coreReqHtml(memberChars) {
+    if (!memberChars.length) return '';
+    const yes = '<span class="req-yes">✓</span>', no = '<span class="req-no">—</span>';
+    const count = (fn) => memberChars.filter(fn).length;
+    return `<details class="panel core-req">
+      <summary><h2>🗝️ Requisitos del core</h2>
+        <span class="muted small">${REQ_ATTUNE.map((a) => `${a.short} ${count((c) => reqOf(c).attune.includes(a.id))}/${memberChars.length}`).join(' · ')}</span></summary>
+      <div class="table-wrap"><table class="req-table">
+        <thead><tr><th>Personaje</th>
+          ${REQ_ATTUNE.map((a) => `<th title="${esc(a.label)}">${a.short}</th>`).join('')}
+          ${REQ_KEYS.map((k) => `<th title="${esc(k.label)}">🔑 ${k.short}</th>`).join('')}
+          ${REQ_RESIST.map((x) => `<th title="Resistencia a ${x.label}">${x.icon}</th>`).join('')}
+        </tr></thead>
+        <tbody>${memberChars.map((c) => { const r = reqOf(c); return `<tr>
+          <td><span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span></td>
+          ${REQ_ATTUNE.map((a) => `<td class="c">${r.attune.includes(a.id) ? yes : no}</td>`).join('')}
+          ${REQ_KEYS.map((k) => `<td class="c">${r.keys.includes(k.id) ? yes : no}</td>`).join('')}
+          ${REQ_RESIST.map((x) => `<td class="c">${r.resist[x.id] || '<span class="muted">·</span>'}</td>`).join('')}
+        </tr>`; }).join('')}</tbody>
+      </table></div>
+      <p class="muted small" style="margin:8px 0 0">Cada jugador marca sus requisitos en su perfil (botón “🗝️ Requisitos” en el personaje).</p>
+    </details>`;
+  }
+
+  // ---------- Jugadores: ranking de puntaje y asistencia ----------
+  const playersSort = { key: 'score', dir: -1 };
+
+  async function viewPlayers() {
+    const [profiles, chars, stats] = await Promise.all([api.listProfiles(), api.listCharacters(), api.listStats()]);
+    const mainOf = {};
+    chars.forEach((c) => { if (c.is_main) mainOf[c.user_id] = c; });
+    const sBy = Object.fromEntries(stats.map((s) => [s.user_id, s]));
+    const leader = isLeader();
+    const admin = S.me.role === 'admin';
+
+    const rows = profiles.map((p) => ({ p, m: mainOf[p.id] || null, s: sBy[p.id] || {} }));
+    const val = (r, k) => {
+      switch (k) {
+        case 'name': return norm(r.p.display_name);
+        case 'char': return r.m ? norm(r.m.name) : '~';
+        case 'pct': return r.s.asistencia_pct == null ? -1 : r.s.asistencia_pct;
+        default: return r.s[k] || 0;
+      }
+    };
+    rows.sort((a, b) => {
+      const x = val(a, playersSort.key), y = val(b, playersSort.key);
+      return (x < y ? -1 : x > y ? 1 : 0) * playersSort.dir || norm(a.p.display_name).localeCompare(norm(b.p.display_name));
+    });
+    // Posición en el ranking (siempre por puntaje)
+    const rank = Object.fromEntries([...rows].sort((a, b) => (b.s.score || 0) - (a.s.score || 0)).map((r, i) => [r.p.id, i + 1]));
+
+    const th = (k, label, cls = '') => `<th class="sortable ${cls}${playersSort.key === k ? ' sorted' : ''}" data-action="sort-players" data-key="${k}">
+      ${label}${playersSort.key === k ? (playersSort.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`;
+
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>Jugadores (${profiles.length})</h2>
+          <div class="btn-row">
+            <button class="btn small" data-action="csv-ranking">⬇️ Ranking (CSV)</button>
+            <button class="btn small" data-action="csv-attendance">⬇️ Asistencia detallada (CSV)</button>
+          </div></div>
+        <div class="table-wrap"><table class="players">
+          <thead><tr>
+            <th>#</th>${th('name', 'Jugador')}${th('char', 'Personaje principal')}<th>Rol</th>
+            ${th('score', 'Puntaje', 'num')}${th('pct', '% Asist.', 'num')}
+            ${th('presente', '✅', 'num')}${th('tarde', '⏰', 'num')}${th('falta', '❌', 'num')}${th('justificado', '📝', 'num')}
+            <th>Permiso</th>${leader ? '<th></th>' : ''}
+          </tr></thead>
+          <tbody>
+            ${rows.map(({ p, m, s }) => `<tr>
+              <td class="muted">${rank[p.id] <= 3 && (s.score || 0) > 0 ? ['🥇', '🥈', '🥉'][rank[p.id] - 1] : rank[p.id]}</td>
+              <td><a class="player-cell" href="#/perfil/${esc(p.id)}">${avatarHtml(p)}<span>${esc(p.display_name)}</span></a></td>
+              <td>${m ? `<span class="cls" style="--cls:${classColor(m.class)}">${esc(m.name)}</span> <span class="muted small">${esc(m.class)}</span>` : '<span class="muted">—</span>'}</td>
+              <td>${m ? `${ROLES[m.role].icon} ${ROLES[m.role].label}` : '<span class="muted">—</span>'}</td>
+              <td class="num"><b class="${(s.score || 0) < 0 ? 'neg' : 'gold'}">${esc(s.score ?? 0)}</b></td>
+              <td class="num">${s.asistencia_pct == null ? '<span class="muted">—</span>' : esc(s.asistencia_pct) + '%'}</td>
+              <td class="num">${esc(s.presente ?? 0)}</td><td class="num">${esc(s.tarde ?? 0)}</td>
+              <td class="num">${esc(s.falta ?? 0)}</td><td class="num">${esc(s.justificado ?? 0)}</td>
+              <td>${admin && p.id !== S.uid
+                ? `<select class="role-sel" data-user="${esc(p.id)}" aria-label="Permiso de ${esc(p.display_name)}">${Object.entries(USER_ROLES).map(([k, l]) =>
+                    `<option value="${k}" ${p.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+                : roleBadge(p.role)}</td>
+              ${leader ? `<td><button class="btn small" data-action="adjust" data-user="${esc(p.id)}" title="Ajustar puntaje">± Puntos</button></td>` : ''}
+            </tr>`).join('')}
+          </tbody>
+        </table></div>
+        <p class="muted small" style="margin-top:12px">
+          Puntaje: ✅ Presente +10 · ⏰ Tarde +5 · 📝 Justificado 0 · ❌ Falta −10 · más los ajustes del líder.
+          % de asistencia = (presente + tarde) ÷ (presente + tarde + falta); los justificados no cuentan.
+          ${admin ? '<br>Como admin puedes cambiar el permiso de cada jugador (no el tuyo).' : ''}
+        </p>
+      </div>`;
+  }
+
+  // =================================================================
+  //  FORMULARIOS (ventana modal)
+  // =================================================================
+  const modal = $('#modal');
+  const modalForm = $('#modalForm');
+  let onModalSubmit = null;
+
+  function openModal(html, onSubmit) {
+    modalForm.innerHTML = html + `<div class="form-error" id="formError"></div>`;
+    onModalSubmit = onSubmit;
+    modal.showModal();
+    const first = modalForm.querySelector('input, select');
+    if (first) first.focus();
+  }
+  function closeModal() { modal.close(); onModalSubmit = null; }
+
+  modalForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!onModalSubmit) return;
+    const btn = modalForm.querySelector('[type=submit]');
+    if (btn) btn.disabled = true;
+    try {
+      const ok = await onModalSubmit(new FormData(modalForm));
+      if (ok !== false) closeModal();
+    } catch (err) {
+      console.error(err);
+      $('#formError').textContent = errMsg(err);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+  // ---------- Formulario de personaje ----------
+  function specOptions(cls, selected) {
+    const specs = (CLASSES[cls] && CLASSES[cls].specs) || {};
+    return Object.keys(specs).map((s) => `<option ${s === selected ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  }
+  function profOptions(selected) {
+    return `<option value="">— Ninguna —</option>` +
+      PROFESSIONS.map((p) => `<option ${p === selected ? 'selected' : ''}>${esc(p)}</option>`).join('');
+  }
+
+  // Convierte lo que responde el Armory a un personaje con nuestras clases, especializaciones y profesiones
+  const SECONDARY_PROFS = ['Cocina', 'Primeros auxilios', 'Pesca'];
+  function armoryToChar(a) {
+    const cls = matchOption(a.class, Object.keys(CLASSES));
+    if (!cls) return null;
+    const spec = matchOption(a.spec, Object.keys(CLASSES[cls].specs));
+    const profs = [...new Set((a.professions || []).map((p) => matchOption(p, PROFESSIONS)).filter(Boolean))];
+    profs.sort((x, y) => SECONDARY_PROFS.includes(x) - SECONDARY_PROFS.includes(y));
+    return {
+      name: a.name, surname: a.surname, class: cls, spec, role: spec ? CLASSES[cls].specs[spec] : null,
+      level: a.level || null, item_level: a.item_level || null, professions: profs,
+      race: a.race || null, guild: a.guild || null, demo: !!a.demo,
+    };
+  }
+
+  // Tarjeta de vista previa (solo lectura) con los datos del Armory
+  function charPreview(c) {
+    const role = c.role ? ROLES[c.role] : null;
+    return `
+      <div class="char-preview" style="--cls:${classColor(c.class)}">
+        <div class="cp-head">
+          <div class="cp-crest">${esc(c.class.charAt(0))}</div>
+          <div>
+            <div class="cp-name">${esc(c.name)} <span class="char-surname">${esc(c.surname || '')}</span></div>
+            ${c.guild ? `<div class="muted small">&lt;${esc(c.guild)}&gt;</div>` : ''}
+          </div>
+          <div class="cp-level"><span>${esc(c.level ?? '—')}</span><small>Nivel</small></div>
+        </div>
+        <div class="cp-grid">
+          <div><small>Clase</small><b class="cls">${esc(c.class)}</b></div>
+          <div><small>Raza</small><b>${esc(c.race || '—')}</b></div>
+          <div><small>Especialización</small><b>${esc(c.spec || '—')}</b></div>
+          <div><small>Rol</small><b>${role ? `${role.icon} ${role.label}` : '—'}</b></div>
+          <div><small>Nivel de objeto</small><b>${esc(c.item_level ?? '—')}</b></div>
+          <div class="cp-full"><small>Profesiones</small>
+            <div class="chips">${c.professions && c.professions.length
+              ? c.professions.map((p) => `<span class="chip">${esc(p)}</span>`).join('') : '<span class="muted">Ninguna</span>'}</div></div>
+        </div>
+        <div class="cp-foot">🔒 Datos del Armory de Blizzard${c.armory_synced_at ? ' · actualizado el ' + esc(new Date(c.armory_synced_at).toLocaleDateString('es-CL')) : ''}${c.demo ? ' (ejemplo del modo demo)' : ''}</div>
+      </div>`;
+  }
+
+  // ---------- Formulario de personaje: buscar → vista previa → guardar (o a mano) ----------
+  async function openCharForm(id) {
+    let c = null;
+    if (id) {
+      const mine = await api.listCharacters(S.uid);
+      c = mine.find((x) => x.id === id);
+      if (!c) return toast('Personaje no encontrado', 'error');
+    }
+    let mode = !c ? 'search' : (c.armory_synced_at ? 'preview' : 'manual');
+    let armory = c && c.armory_synced_at ? { ...c } : null;
+    let draft = c ? { ...c } : { name: '', surname: '', class: 'Guerrero', spec: 'Armas', role: 'dps', level: 60, item_level: '', professions: [] };
+
+    const setError = (t) => { const e = $('#formError'); if (e) e.textContent = t || ''; };
+
+    function body() {
+      if (mode === 'search') return `
+        <p class="muted" style="margin-top:0">Busca tu personaje de WoW Forever por su nombre y apellido.</p>
+        <div class="form-grid">
+          <div class="field"><label for="f-name">Nombre</label>
+            <input id="f-name" name="name" maxlength="24" required autocomplete="off" value="${esc(draft.name)}"></div>
+          <div class="field"><label for="f-surname">Apellido</label>
+            <input id="f-surname" name="surname" maxlength="24" required autocomplete="off" value="${esc(draft.surname || '')}"></div>
+        </div>
+        <div class="modal-actions" style="justify-content:space-between">
+          <a href="#" class="small" data-mode="manual">¿No aparece? Ingrésalo a mano</a>
+          <span style="display:flex;gap:8px">
+            <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+            <button type="submit" class="btn primary" id="searchBtn">🔍 Buscar</button>
+          </span>
+        </div>`;
+
+      if (mode === 'preview') return `
+        ${charPreview(armory)}
+        ${!armory.spec ? `<div class="field" style="margin-top:12px"><label for="f-spec">Especialización (el Armory no la informó)</label>
+          <select id="f-spec" name="spec">${specOptions(armory.class)}</select></div>` : ''}
+        <div class="modal-actions" style="justify-content:space-between">
+          <button type="button" class="btn small" data-mode="${c ? 'refresh' : 'search'}">${c ? '🔄 Actualizar desde el Armory' : '‹ Buscar otro'}</button>
+          <span style="display:flex;gap:8px">
+            <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+            <button type="submit" class="btn primary">${c ? 'Guardar' : 'Agregar personaje'}</button>
+          </span>
+        </div>`;
+
+      // Manual
+      const profs = draft.professions || [];
+      return `
+        <div class="form-grid">
+          <div class="field"><label for="f-name">Nombre</label>
+            <input id="f-name" name="name" maxlength="24" required value="${esc(draft.name)}"></div>
+          <div class="field"><label for="f-surname">Apellido</label>
+            <input id="f-surname" name="surname" maxlength="24" placeholder="Opcional" value="${esc(draft.surname || '')}"></div>
+          <div class="field"><label for="f-class">Clase</label>
+            <select id="f-class" name="class">${Object.keys(CLASSES).map((k) =>
+              `<option ${k === draft.class ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>
+          <div class="field"><label for="f-spec">Especialización</label>
+            <select id="f-spec" name="spec">${specOptions(draft.class, draft.spec)}</select></div>
+          <div class="field"><label for="f-role">Rol</label>
+            <select id="f-role" name="role">${Object.entries(ROLES).map(([k, r]) =>
+              `<option value="${k}" ${k === draft.role ? 'selected' : ''}>${r.icon} ${r.label}</option>`).join('')}</select></div>
+          <div class="field"><label for="f-level">Nivel</label>
+            <input id="f-level" name="level" type="number" min="1" max="100" required value="${esc(draft.level)}"></div>
+          <div class="field"><label for="f-ilvl">Nivel de objeto</label>
+            <input id="f-ilvl" name="item_level" type="number" min="0" max="999" value="${esc(draft.item_level ?? '')}" placeholder="Opcional"></div>
+          <div class="field"><label for="f-p1">Profesión 1</label>
+            <select id="f-p1" name="prof1">${profOptions(profs[0])}</select></div>
+          <div class="field"><label for="f-p2">Profesión 2</label>
+            <select id="f-p2" name="prof2">${profOptions(profs[1])}</select></div>
+        </div>
+        <div class="modal-actions" style="justify-content:space-between">
+          ${c ? '<span></span>' : `<a href="#" class="small" data-mode="search">🔍 Mejor buscarlo en el Armory</a>`}
+          <span style="display:flex;gap:8px">
+            <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+            <button type="submit" class="btn primary">Guardar</button>
+          </span>
+        </div>`;
+    }
+
+    function render() {
+      const title = c ? 'Editar personaje' : (mode === 'manual' ? 'Nuevo personaje (a mano)' : 'Nuevo personaje');
+      modalForm.innerHTML = `<h2>${title}</h2>${body()}<div class="form-error" id="formError"></div>`;
+      if (mode === 'manual') {
+        const clsSel = $('#f-class'), specSel = $('#f-spec'), roleSel = $('#f-role');
+        const syncRole = () => { const r = CLASSES[clsSel.value].specs[specSel.value]; if (r) roleSel.value = r; };
+        clsSel.addEventListener('change', () => { specSel.innerHTML = specOptions(clsSel.value); syncRole(); });
+        specSel.addEventListener('change', syncRole);
+      }
+      const first = modalForm.querySelector('input, select');
+      if (first && mode !== 'preview') first.focus();
+    }
+
+    async function lookup(name, surname) {
+      setError('');
+      const btn = modalForm.querySelector('#searchBtn, [data-mode=refresh]');
+      if (btn) { btn.disabled = true; btn.textContent = 'Buscando…'; }
+      try {
+        const a = await api.lookupArmory(name, surname);
+        const parsed = armoryToChar(a);
+        if (!parsed) {
+          draft = { ...draft, name: a.name || name, surname: a.surname || surname };
+          mode = 'manual'; render();
+          setError(`Encontré el personaje, pero no reconozco su clase (“${a.class || '?'}”). Complétalo a mano.`);
+          return;
+        }
+        armory = parsed;
+        mode = 'preview'; render();
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = c ? '🔄 Actualizar desde el Armory' : '🔍 Buscar'; }
+        setError('⚠️ ' + errMsg(err));
+      }
+    }
+
+    // Enlaces para cambiar de modo dentro de la ventana
+    modalForm.onclick = (e) => {
+      const m = e.target.closest('[data-mode]');
+      if (!m) return;
+      e.preventDefault();
+      if (m.dataset.mode === 'refresh') return lookup(armory.name, armory.surname);
+      const n = $('#f-name'), s = $('#f-surname');
+      if (n) draft.name = n.value.trim();
+      if (s) draft.surname = s.value.trim();
+      mode = m.dataset.mode;
+      render();
+    };
+
+    openModal('', async (fd) => {
+      if (mode === 'search') {
+        const name = String(fd.get('name') || '').trim(), surname = String(fd.get('surname') || '').trim();
+        if (!name || !surname) { setError('Escribe el nombre y el apellido.'); return false; }
+        draft.name = name; draft.surname = surname;
+        await lookup(name, surname);
+        return false; // la ventana sigue abierta mostrando la vista previa
+      }
+
+      let data;
+      if (mode === 'preview') {
+        const spec = armory.spec || fd.get('spec');
+        data = {
+          name: armory.name, surname: armory.surname || null, class: armory.class, spec,
+          role: armory.role || CLASSES[armory.class].specs[spec] || 'dps',
+          level: armory.level || 60, item_level: armory.item_level || null, professions: armory.professions || [],
+          race: armory.race || null, guild: armory.guild || null, armory_synced_at: new Date().toISOString(),
+        };
+      } else {
+        const name = String(fd.get('name') || '').trim();
+        const level = parseInt(fd.get('level'), 10);
+        const ilvl = String(fd.get('item_level') || '').trim();
+        if (!name) { setError('Escribe el nombre del personaje.'); return false; }
+        if (!(level >= 1 && level <= 100)) { setError('El nivel debe estar entre 1 y 100.'); return false; }
+        data = {
+          name, surname: String(fd.get('surname') || '').trim() || null, class: fd.get('class'), spec: fd.get('spec'),
+          role: fd.get('role'), level, item_level: ilvl ? parseInt(ilvl, 10) : null,
+          professions: [...new Set([fd.get('prof1'), fd.get('prof2')].filter(Boolean))],
+        };
+      }
+      if (c) {
+        data.id = c.id;
+      } else {
+        const mine = await api.listCharacters(S.uid);
+        data.is_main = mine.length === 0; // el primero queda como principal
+      }
+      await api.saveCharacter(data);
+      toast(c ? 'Personaje actualizado' : 'Personaje agregado', 'ok');
+      route();
+    });
+    render();
+  }
+
+
+  // ---------- Formulario de raid (solo líder) ----------
+  async function openRaidForm(id, dateStr) {
+    const cores = await api.listCores();
+    let r = { title: '', instance: '', core_id: null, starts_at: null, duration_min: 180, notes: '' };
+    if (id) {
+      r = await api.getRaid(id);
+      if (!r) return toast('Raid no encontrada', 'error');
+    }
+    const d = r.starts_at ? new Date(r.starts_at) : null;
+    const dateVal = d ? ymd(d) : (dateStr || ymd(new Date()));
+    const timeVal = d ? hm(d) : '21:00';
+    const durations = [60, 90, 120, 150, 180, 210, 240];
+    if (!durations.includes(r.duration_min)) durations.push(r.duration_min);
+    openModal(`
+      <h2>${id ? 'Editar raid' : 'Programar raid'}</h2>
+      <div class="form-grid">
+        <div class="field full"><label for="r-title">Título</label>
+          <input id="r-title" name="title" maxlength="60" required placeholder="Ej: Núcleo de Magma semanal" value="${esc(r.title)}"></div>
+        <div class="field full"><label for="r-inst">Instancia</label>
+          <input id="r-inst" name="instance" maxlength="60" list="instances" placeholder="Elige o escribe" value="${esc(r.instance || '')}">
+          <datalist id="instances">${INSTANCES.map((i) => `<option value="${esc(i)}">`).join('')}</datalist></div>
+        <div class="field"><label for="r-date">Fecha</label>
+          <input id="r-date" name="date" type="date" required value="${dateVal}"></div>
+        <div class="field"><label for="r-time">Hora</label>
+          <input id="r-time" name="time" type="time" required value="${timeVal}"></div>
+        <div class="field"><label for="r-dur">Duración</label>
+          <select id="r-dur" name="duration_min">${durations.sort((a, b) => a - b).map((n) =>
+            `<option value="${n}" ${n === r.duration_min ? 'selected' : ''}>${fmtDuration(n)}</option>`).join('')}</select></div>
+        <div class="field"><label for="r-core">Core</label>
+          <select id="r-core" name="core_id"><option value="">Abierta a todos</option>
+            ${cores.map((c) => `<option value="${esc(c.id)}" ${c.id === r.core_id ? 'selected' : ''}>${esc(c.name)} (${c.size})</option>`).join('')}
+          </select></div>
+        <div class="field full"><label for="r-notes">Notas (opcional)</label>
+          <textarea id="r-notes" name="notes" rows="3" maxlength="500" placeholder="Consumibles, punto de encuentro, etc.">${esc(r.notes || '')}</textarea></div>
+        <div class="field"><label for="r-sr">🎁 Reservas suaves por jugador</label>
+          <select id="r-sr" name="sr_limit">${[[0, 'Sin reservas'], [1, '1 ítem'], [2, '2 ítems'], [3, '3 ítems']].map(([v, l]) =>
+            `<option value="${v}" ${(r.sr_limit ?? 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="field"></div>
+        ${id ? '' : `<div class="field"><label for="r-repeat">Repetir</label>
+          <select id="r-repeat" name="repeat">
+            <option value="1">No repetir</option>
+            ${[2, 3, 4, 6, 8, 12].map((n) => `<option value="${n}">Cada semana, ${n} veces</option>`).join('')}
+          </select></div>
+        <div class="field"><label>&nbsp;</label><span class="muted small" id="r-repeat-info" style="padding-top:8px"></span></div>`}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">${id ? 'Guardar' : 'Programar'}</button>
+      </div>`,
+    async (fd) => {
+      const title = String(fd.get('title') || '').trim();
+      const date = fd.get('date'), time = fd.get('time');
+      if (!title) { $('#formError').textContent = 'Escribe un título para la raid.'; return false; }
+      if (!date || !time) { $('#formError').textContent = 'Elige la fecha y la hora.'; return false; }
+      const starts = new Date(`${date}T${time}`);
+      if (isNaN(starts)) { $('#formError').textContent = 'La fecha o la hora no son válidas.'; return false; }
+      const data = {
+        title,
+        instance: String(fd.get('instance') || '').trim() || null,
+        starts_at: starts.toISOString(),
+        duration_min: parseInt(fd.get('duration_min'), 10) || 180,
+        core_id: fd.get('core_id') || null,
+        notes: String(fd.get('notes') || '').trim() || null,
+        sr_limit: parseInt(fd.get('sr_limit') ?? '1', 10),
+      };
+      if (id) data.id = id;
+      const savedId = await api.saveRaid(data);
+      // Raids recurrentes: copias cada 7 días (misma hora local)
+      const times = id ? 1 : parseInt(fd.get('repeat') || '1', 10);
+      for (let i = 1; i < times; i++) {
+        const d = new Date(starts);
+        d.setDate(d.getDate() + 7 * i);
+        await api.saveRaid({ ...data, starts_at: d.toISOString() });
+      }
+      toast(id ? 'Raid actualizada' : times > 1 ? `Se programaron ${times} raids (una por semana)` : 'Raid programada', 'ok');
+      if (location.hash === '#/raid/' + savedId) route(); else location.hash = '#/raid/' + savedId;
+    });
+    // Muestra las fechas que se van a crear
+    const rep = $('#r-repeat');
+    if (rep) {
+      const info = () => {
+        const n = parseInt(rep.value, 10), base = new Date(`${$('#r-date').value}T${$('#r-time').value || '00:00'}`);
+        if (n < 2 || isNaN(base)) { $('#r-repeat-info').textContent = ''; return; }
+        const last = new Date(base); last.setDate(last.getDate() + 7 * (n - 1));
+        $('#r-repeat-info').textContent = `${n} raids: cada ${base.toLocaleDateString('es-CL', { weekday: 'long' })}, hasta el ${last.toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}.`;
+      };
+      ['change', 'input'].forEach((ev) => { rep.addEventListener(ev, info); $('#r-date').addEventListener(ev, info); });
+    }
+  }
+
+  function openNameForm() {
+    openModal(`
+      <h2>Cambiar nombre</h2>
+      <div class="field"><label for="f-dn">Nombre que verá el clan</label>
+        <input id="f-dn" name="display_name" maxlength="32" required value="${esc(S.me.display_name)}"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>`,
+    async (fd) => {
+      const display_name = String(fd.get('display_name') || '').trim();
+      if (!display_name) { $('#formError').textContent = 'El nombre no puede quedar vacío.'; return false; }
+      await api.updateProfile(S.uid, { display_name });
+      S.me.display_name = display_name;
+      renderUserBox();
+      toast('Nombre actualizado', 'ok');
+      route();
+    });
+  }
+
+  // =================================================================
+  //  CLICS (todos los botones con data-action)
+  // =================================================================
+  document.addEventListener('click', async (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.dataset.action;
+    const id = el.dataset.id;
+    try {
+      switch (action) {
+        case 'login':
+          el.disabled = true;
+          await api.signIn();
+          break;
+        case 'demo-login':
+          await api.demoLogin(id);
+          location.hash = '#/inicio';
+          await boot();
+          break;
+        case 'demo-reset':
+          if (await askConfirm('Se borrarán todos los datos de ejemplo y se empezará de nuevo.', { title: '¿Reiniciar el demo?', ok: 'Reiniciar', danger: true })) { await api.demoReset(); renderLogin(); toast('Datos de ejemplo reiniciados', 'ok'); }
+          break;
+        case 'logout':
+          await api.signOut();
+          S.uid = null; S.me = null;
+          location.hash = '';
+          renderLogin();
+          break;
+        case 'new-char':   await openCharForm(null); break;
+        case 'edit-char':  await openCharForm(id); break;
+        case 'edit-req':   await openReqForm(id); break;
+        case 'edit-name':  openNameForm(); break;
+        case 'close-modal': closeModal(); break;
+        case 'wa':         openWhatsApp(el.dataset.kind); break;
+        // ----- Reservas suaves -----
+        case 'sr-add': {
+          const msg = $('#sr-msg'), nameIn = $('#sr-name');
+          const parsed = parseItemInput($('#sr-item').value);
+          if (!parsed) { msg.textContent = '⚠️ No reconozco el ítem. Pega un link de Wowhead (con “item=”) o escribe su número.'; return; }
+          let itemName = nameIn.hidden ? '' : nameIn.value.trim();
+          let quality = null;
+          el.disabled = true;
+          try {
+            if (!itemName) {
+              msg.textContent = 'Buscando el ítem…';
+              try { const it = await api.lookupItem(parsed.id); itemName = it.name; quality = it.quality; } catch (_) { itemName = parsed.slugName || ''; }
+            }
+            if (!itemName) {
+              nameIn.hidden = false; nameIn.focus();
+              msg.textContent = `No encontré el nombre del ítem ${parsed.id}. Escríbelo y presiona “Reservar” otra vez.`;
+              return;
+            }
+            const [sg, myChars] = await Promise.all([api.listSignups(id), api.listCharacters(S.uid)]);
+            const s = sg.find((x) => x.user_id === S.uid);
+            const charId = (s && s.character_id) || ((myChars.find((c) => c.is_main) || myChars[0] || {}).id) || null;
+            await api.addSoftReserve({ raid_id: id, character_id: charId, item_id: parsed.id, item_name: itemName, item_quality: quality });
+            toast(`Reservado: ${itemName}`, 'ok');
+            pendingRefresh = false;
+            route();
+          } catch (err) {
+            const m = errMsg(err);
+            msg.textContent = '⚠️ ' + (/duplicate|unique/i.test(m) ? 'Ya reservaste ese ítem.'
+              : /permiso|row-level|policy/i.test(m) ? 'No te quedan reservas o el líder las cerró.' : m);
+          } finally { el.disabled = false; }
+          break;
+        }
+        case 'sr-del':
+          await api.deleteSoftReserve(id);
+          toast('Reserva quitada', 'ok');
+          route();
+          break;
+        case 'sr-lock': {
+          const raid = await api.getRaid(id);
+          await api.saveRaid({ id, sr_locked: !raid.sr_locked });
+          toast(raid.sr_locked ? 'Reservas abiertas' : 'Reservas cerradas: ya nadie puede cambiarlas', 'ok');
+          route();
+          break;
+        }
+        case 'sr-export': await openGargulExport(id); break;
+        case 'sr-csv': {
+          const [raid, res, chars, profiles] = await Promise.all([api.getRaid(id), api.listSoftReserves(id), api.listCharacters(), api.listProfiles()]);
+          const cBy = byId(chars), pBy = byId(profiles), main = {};
+          chars.forEach((c) => { if (c.is_main) main[c.user_id] = c; });
+          const rows = res.map((x) => { const c = cBy[x.character_id] || main[x.user_id];
+            return [x.item_id, x.item_name, c ? fullName(c) : '', c ? c.class : '', (pBy[x.user_id] || {}).display_name || '', ymd(new Date(x.created_at)) + ' ' + hm(new Date(x.created_at))]; });
+          downloadCsv(`reservas-${ymd(new Date(raid.starts_at))}-${norm(raid.title).replace(/[^a-z0-9]+/g, '-')}.csv`,
+            ['ItemId', 'Ítem', 'Personaje', 'Clase', 'Jugador', 'Fecha reserva'], rows);
+          break;
+        }
+        case 'csv-ranking': {
+          const [profiles, chars, stats] = await Promise.all([api.listProfiles(), api.listCharacters(), api.listStats()]);
+          const main = {}; chars.forEach((c) => { if (c.is_main) main[c.user_id] = c; });
+          const sBy = Object.fromEntries(stats.map((s) => [s.user_id, s]));
+          const rows = profiles.map((p) => {
+            const m = main[p.id], s = sBy[p.id] || {};
+            return [p.display_name, m ? m.name : '', m ? m.surname || '' : '', m ? m.class : '', m ? m.spec || '' : '',
+              m ? ROLES[m.role].label : '', USER_ROLES[p.role], s.score ?? 0, s.asistencia_pct ?? '',
+              s.presente ?? 0, s.tarde ?? 0, s.falta ?? 0, s.justificado ?? 0];
+          }).sort((a, b) => b[7] - a[7]);
+          downloadCsv(`ranking-${fileDate()}.csv`, ['Jugador', 'Personaje', 'Apellido', 'Clase', 'Especialización', 'Rol',
+            'Permiso', 'Puntaje', '% Asistencia', 'Presente', 'Tarde', 'Falta', 'Justificado'], rows);
+          break;
+        }
+        case 'csv-attendance':
+        case 'csv-raid': {
+          const [all, profiles, chars] = await Promise.all([
+            action === 'csv-raid' ? api.listAttendance(id) : api.listAllAttendance(), api.listProfiles(), api.listCharacters()]);
+          const raid = action === 'csv-raid' ? await api.getRaid(id) : null;
+          const pBy = byId(profiles), main = {};
+          chars.forEach((c) => { if (c.is_main) main[c.user_id] = c; });
+          const rows = all.map((a) => {
+            const r = a.raid || raid || {}, d = r.starts_at ? new Date(r.starts_at) : null;
+            return [d ? ymd(d) : '', d ? hm(d) : '', r.title || '', r.instance || '', (pBy[a.user_id] || {}).display_name || '',
+              (main[a.user_id] || {}).name || '', ATT_STATUS[a.status].label, ATT_STATUS[a.status].pts];
+          }).sort((x, y) => (y[0] + y[1]).localeCompare(x[0] + x[1]) || x[4].localeCompare(y[4]));
+          const name = action === 'csv-raid' ? `asistencia-${(raid && ymd(new Date(raid.starts_at))) || ''}-${norm(raid ? raid.title : '').replace(/[^a-z0-9]+/g, '-')}.csv`
+            : `asistencia-${fileDate()}.csv`;
+          downloadCsv(name, ['Fecha', 'Hora', 'Raid', 'Instancia', 'Jugador', 'Personaje', 'Asistencia', 'Puntos'], rows);
+          break;
+        }
+        case 'att-set':
+          await api.setAttendance([{ raid_id: id, user_id: el.dataset.user, status: el.dataset.status }]);
+          route();
+          break;
+        case 'att-clear':
+          await api.clearAttendance(id, el.dataset.user);
+          route();
+          break;
+        case 'att-fill': {
+          const ok = await askConfirm('Solo se marcan los que aún no tienen marca: ✅ “Voy” → Presente · ❌ “No puedo” → Justificado · ⏳ miembros del core que no respondieron → Falta. Los “Tal vez” quedan sin marcar para que decidas tú.',
+            { title: '🪄 ¿Rellenar desde inscripciones?', ok: 'Rellenar' });
+          if (!ok) return;
+          const raid = await api.getRaid(id);
+          const [sg, att, chars] = await Promise.all([api.listSignups(id), api.listAttendance(id), api.listCharacters()]);
+          const members = raid.core_id ? await api.listCoreMembers(raid.core_id) : [];
+          const marked = new Set(att.map((a) => a.user_id));
+          const rows = [];
+          sg.forEach((s) => {
+            if (marked.has(s.user_id)) return;
+            if (s.status === 'voy') rows.push({ raid_id: id, user_id: s.user_id, status: 'presente' });
+            if (s.status === 'no_puedo') rows.push({ raid_id: id, user_id: s.user_id, status: 'justificado' });
+          });
+          const answered = new Set(sg.map((s) => s.user_id));
+          const cById = byId(chars);
+          [...new Set(members.map((m) => cById[m.character_id] && cById[m.character_id].user_id).filter(Boolean))]
+            .forEach((u) => { if (!marked.has(u) && !answered.has(u)) rows.push({ raid_id: id, user_id: u, status: 'falta' }); });
+          if (rows.length) await api.setAttendance(rows);
+          toast(rows.length ? `Se marcaron ${rows.length} jugadores` : 'No había nada que rellenar', 'ok');
+          route();
+          break;
+        }
+        case 'adjust':     openAdjustForm(el.dataset.user); break;
+        case 'del-adj':
+          if (!(await askConfirm('El puntaje del jugador se recalculará sin este ajuste.', { title: '¿Borrar este ajuste?', ok: 'Borrar', danger: true }))) return;
+          await api.deleteAdjustment(id);
+          toast('Ajuste borrado', 'ok');
+          route();
+          break;
+        case 'sort-players': {
+          const k = el.dataset.key;
+          playersSort.dir = playersSort.key === k ? -playersSort.dir : (k === 'name' || k === 'char' ? 1 : -1);
+          playersSort.key = k;
+          route();
+          break;
+        }
+        case 'new-core':   await openCoreForm(null); break;
+        case 'edit-core':  await openCoreForm(id); break;
+        case 'core-publish': {
+          const core = await api.getCore(id);
+          const pub = !core.published;
+          if (!(await askConfirm(pub ? 'Todos los jugadores podrán ver los grupos de este core.' : 'Solo los líderes podrán ver este core.',
+            { title: pub ? '📢 ¿Publicar el core?' : '🔒 ¿Ocultar el core?', ok: pub ? 'Publicar' : 'Ocultar' }))) return;
+          await api.saveCore({ id, published: pub });
+          toast(pub ? 'Core publicado' : 'Core oculto', 'ok');
+          await route();
+          if (pub && await askConfirm('Se abrirá el mensaje con los grupos para enviarlo al grupo del clan.',
+            { title: '📲 ¿Avisar por WhatsApp?', ok: 'Sí, avisar' })) openWhatsApp('core');
+          break;
+        }
+        case 'del-core': {
+          if (!(await askConfirm('Se borrarán el core y sus grupos. Las raids que lo usaban quedarán “abiertas a todos”. No se puede deshacer.',
+            { title: '¿Borrar este core?', ok: 'Borrar', danger: true }))) return;
+          await api.deleteCore(id);
+          toast('Core borrado', 'ok');
+          location.hash = '#/cores';
+          break;
+        }
+        case 'new-raid':   await openRaidForm(null, el.dataset.date); break;
+        case 'edit-raid':  await openRaidForm(id); break;
+        case 'raid-status': {
+          const status = el.dataset.status;
+          const msg = { completada: '¿Marcar esta raid como completada?', cancelada: '¿Cancelar esta raid? Los jugadores la verán como cancelada.', programada: '¿Volver a dejar la raid como programada?' }[status];
+          if (!(await askConfirm(msg, { title: RAID_STATUS[status].icon + ' ' + RAID_STATUS[status].label, ok: 'Sí', danger: status === 'cancelada' }))) return;
+          await api.saveRaid({ id, status });
+          toast('Raid ' + RAID_STATUS[status].label.toLowerCase(), 'ok');
+          route();
+          break;
+        }
+        case 'del-raid': {
+          if (!(await askConfirm('Se borrarán la raid y todas sus inscripciones. No se puede deshacer.', { title: '¿Borrar esta raid?', ok: 'Borrar', danger: true }))) return;
+          const raid = await api.getRaid(id);
+          await api.deleteRaid(id);
+          toast('Raid borrada', 'ok');
+          location.hash = '#/calendario/' + (raid ? ymKey(new Date(raid.starts_at)) : '');
+          break;
+        }
+        case 'signup': {
+          const charSel = $('#su-char');
+          const signup = { raid_id: id, character_id: charSel ? charSel.value : null, status: el.dataset.status };
+          if ($('#su-comment')) signup.comment = $('#su-comment').value.trim() || null; // en el dashboard no hay comentario: se conserva
+          await api.saveSignup(signup);
+          toast('Respuesta guardada: ' + SIGNUP_STATUS[el.dataset.status].label, 'ok');
+          pendingRefresh = false;
+          route();
+          break;
+        }
+        case 'main-char':
+          await api.setMain(S.uid, id);
+          toast('Personaje principal actualizado', 'ok');
+          route();
+          break;
+        case 'del-char':
+          if (!(await askConfirm('Se borrará el personaje de tu perfil. No se puede deshacer.', { title: '¿Borrar este personaje?', ok: 'Borrar', danger: true }))) return;
+          {
+            const before = await api.listCharacters(S.uid);
+            const wasMain = (before.find((c) => c.id === id) || {}).is_main;
+            await api.deleteCharacter(id);
+            const rest = before.filter((c) => c.id !== id);
+            if (wasMain && rest.length) await api.setMain(S.uid, rest[0].id); // el siguiente queda como principal
+          }
+          toast('Personaje borrado', 'ok');
+          route();
+          break;
+      }
+    } catch (err) {
+      console.error(err);
+      toast(errMsg(err), 'error');
+      if (action === 'login') el.disabled = false;
+    }
+  });
+
+  $('#menuBtn').addEventListener('click', () => {
+    const open = $('#nav').classList.toggle('open');
+    $('#menuBtn').setAttribute('aria-expanded', String(open));
+  });
+
+  boot();
+})();

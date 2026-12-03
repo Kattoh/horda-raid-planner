@@ -1,0 +1,11 @@
+# Configuración local de Claude Code
+.claude/
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Variables de entorno (nunca subir secretos)
+.env
+.env.*

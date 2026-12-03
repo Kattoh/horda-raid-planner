@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Raid Planner</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar" id="topbar" hidden>
+    <a class="brand" href="#/inicio"><span class="brand-icon">⚔️</span><span id="clanName">Raid Planner</span></a>
+    <button class="menu-btn" id="menuBtn" aria-label="Abrir menú" aria-expanded="false">☰</button>
+    <nav class="nav" id="nav">
+      <a href="#/inicio" data-route="inicio">Inicio</a>
+      <a href="#/calendario" data-route="calendario">Calendario</a>
+      <a href="#/cores" data-route="cores">Cores</a>
+      <a href="#/jugadores" data-route="jugadores">Jugadores</a>
+      <a href="#/perfil" data-route="perfil">Mi perfil</a>
+      <div class="user-box" id="userBox"></div>
+    </nav>
+  </header>
+
+  <div class="demo-banner" id="demoBanner" hidden>
+    🧪 <strong>Modo demo</strong>: los datos son de ejemplo y se guardan solo en este navegador.
+  </div>
+
+  <main class="view" id="view">
+    <p class="loading">Cargando…</p>
+  </main>
+
+  <dialog class="modal" id="modal">
+    <form id="modalForm" novalidate></form>
+  </dialog>
+
+  <dialog class="modal confirm-modal" id="confirmModal">
+    <form method="dialog">
+      <h2 id="confirmTitle">¿Seguro?</h2>
+      <p id="confirmText" class="muted"></p>
+      <div class="modal-actions">
+        <button class="btn" value="no" id="confirmNo">Cancelar</button>
+        <button class="btn primary" value="yes" id="confirmYes">Sí</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
