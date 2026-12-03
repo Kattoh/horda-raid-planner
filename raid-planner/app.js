@@ -376,7 +376,7 @@
         const known = { 19019: ['Trueno Furioso, espada bendita del Hijo del Viento', 'LEGENDARY', 'WEAPON'], 18814: ['Gargantilla del Señor del Fuego', 'EPIC', 'NECK'],
           17076: ['Escudo de Bonereaver', 'EPIC', 'TWOHWEAPON'], 16800: ['Botas de Arcanista', 'EPIC', 'FEET'] }[id];
         if (!known) throw new Error(`(demo) No conozco el ítem ${id}.`);
-        return { id, name: known[0], quality: known[1], inventory_type: known[2] };
+        return { id, name: known[0], quality: known[1], inventory_type: known[2], icon: null };
       },
       async listAllAttendance() {
         return clone(d.attendance.map((a) => ({ ...a, raid: d.raids.find((r) => r.id === a.raid_id) || null })));
@@ -562,12 +562,17 @@
         if (c) { c.bis_spec = spec; save(); }
       },
       async wowtbcList(slug) {
+        const DEMO_ICONS = { head: 'inv_helmet_03', neck: 'inv_jewelry_necklace_07', shoulder: 'inv_shoulder_02', back: 'inv_misc_cape_02',
+          chest: 'inv_chest_plate06', wrist: 'inv_bracer_07', hands: 'inv_gauntlets_04', waist: 'inv_belt_03', legs: 'inv_pants_04',
+          feet: 'inv_boots_05', finger1: 'inv_jewelry_ring_03', finger2: 'inv_jewelry_ring_05', trinket1: 'inv_misc_orb_01',
+          trinket2: 'inv_misc_gem_pearl_05', main: 'inv_sword_04', off: 'inv_shield_06', ranged: 'inv_weapon_bow_02' };
         // En el demo no hay conexión con wowtbc.gg: lista de ejemplo
         await new Promise((r) => setTimeout(r, 300));
         const slots = {};
         BIS_SLOTS.forEach((sl, i) => {
           slots[sl.id] = [1, 2, 3].map((k) => ({ id: 900000 + i * 10 + k, name: `${sl.label} de ejemplo ${k}`, bis: k === 1, delta: k === 1 ? 0 : -k,
-            quality: k === 1 ? 'EPIC' : 'RARE', source: k === 1 ? 'Guarida de Onyxia' : 'Mazmorras', slot: sl.id }));
+            quality: k === 1 ? 'EPIC' : 'RARE', source: k === 1 ? 'Guarida de Onyxia' : 'Mazmorras', slot: sl.id,
+            icon: `https://wow.zamimg.com/images/wow/icons/medium/${DEMO_ICONS[sl.id]}.jpg` }));
         });
         return { spec: slug, phases: [{ key: 'pre-raid', slots }], demo: true };
       },
@@ -1750,8 +1755,10 @@
   // =================================================================
   //  BOTÍN ENTREGADO (+ DKP)
   // =================================================================
+  const itemIconHtml = (x) => (x.item_icon ? `<img class="item-icon" src="${esc(x.item_icon)}" alt="" decoding="async" referrerpolicy="no-referrer"
+    style="--q:${QUALITY_COLOR[x.item_quality] || 'var(--border)'}" onerror="this.remove()">` : '');
   const lootItemLink = (x) => `<a class="item-link" href="${wowheadUrl(x.item_id)}" target="_blank" rel="noopener"
-    style="color:${QUALITY_COLOR[x.item_quality] || 'var(--gold-2)'}">[${esc(x.item_name)}]</a>`;
+    style="color:${QUALITY_COLOR[x.item_quality] || 'var(--gold-2)'}">${itemIconHtml(x)}[${esc(x.item_name)}]</a>`;
 
   function lootWinnerHtml(x, cById, pById) {
     const c = cById[x.character_id];
@@ -1903,10 +1910,10 @@
       } else {
         const parsed = parseItemInput(fd.get('item'));
         if (!parsed) { $('#formError').textContent = 'No reconozco el ítem. Pega un link de Wowhead (con “item=”) o escribe su número.'; return false; }
-        let name = String(fd.get('item_name') || '').trim(), quality = null;
+        let name = String(fd.get('item_name') || '').trim(), quality = null, icon = null;
         if (!name) {
           $('#l-msg').textContent = 'Buscando el ítem…';
-          try { const it = await api.lookupItem(parsed.id); name = it.name; quality = it.quality; } catch (_) { name = parsed.slugName || ''; }
+          try { const it = await api.lookupItem(parsed.id); name = it.name; quality = it.quality; icon = it.icon || null; } catch (_) { name = parsed.slugName || ''; }
           $('#l-msg').textContent = '';
         }
         if (!name) {
@@ -1914,7 +1921,7 @@
           $('#formError').textContent = `No encontré el nombre del ítem ${parsed.id}. Escríbelo y presiona “Agregar” otra vez.`;
           return false;
         }
-        await api.addLoot([{ ...row, item_id: parsed.id, item_name: name, item_quality: quality, source: 'manual' }]);
+        await api.addLoot([{ ...row, item_id: parsed.id, item_name: name, item_quality: quality, item_icon: icon, source: 'manual' }]);
         toast(`Registrado: ${name} → ${fullName(c)}`, 'ok');
       }
       route();
@@ -2049,7 +2056,7 @@
           const c = chars.find((ch) => ch.id === fd.get('char-' + i)) || null;
           const awarded = r.date && r.time ? new Date(`${r.date}T${r.time}`) : r.date && r.date !== ymd(raidDay) ? new Date(`${r.date}T12:00`) : new Date(raid.starts_at);
           const row = { raid_id: raid.id, user_id: c ? c.user_id : null, character_id: c ? c.id : null, winner: c ? fullName(c) : r.winner,
-            item_id: r.itemId, item_name: info[r.itemId].name, item_quality: info[r.itemId].quality || null, offspec: r.offspec,
+            item_id: r.itemId, item_name: info[r.itemId].name, item_quality: info[r.itemId].quality || null, item_icon: info[r.itemId].icon || null, offspec: r.offspec,
             awarded_at: awarded.toISOString(), source: 'gargul', gargul_id: r.gargulId };
           if (dkpOn()) row.cost = Math.max(0, parseInt(fd.get('cost-' + i) || '0', 10) || 0);
           return row;
@@ -2302,7 +2309,7 @@
       const it = (phase.slots[sel.dataset.slot] || []).find((x) => String(x.id) === sel.value);
       try {
         await saveBisPick(c, items, sel.dataset.slot, { item_id: it.id, item_name: it.name, item_quality: it.quality,
-          source: 'wowtbc', item_source: it.source || it.sourceType || null });
+          item_icon: it.icon || null, source: 'wowtbc', item_source: it.source || it.sourceType || null });
         pendingRefresh = false;
         viewBisChar(charId);
       } catch (e) { toast(errMsg(e), 'error'); sel.value = ''; }
@@ -3674,7 +3681,7 @@
             if (!name) { msg.textContent = `⚠️ No encontré el ítem ${parsed.id}. Copia el link completo de Wowhead (incluye el nombre).`; return; }
             const [chars, items] = await Promise.all([api.listCharacters(), api.listBis(bisUI.charId)]);
             const c = chars.find((x) => x.id === bisUI.charId);
-            await saveBisPick(c, items, slot, { item_id: parsed.id, item_name: name, item_quality: (it && it.quality) || null, source: 'wowhead', item_source: null });
+            await saveBisPick(c, items, slot, { item_id: parsed.id, item_name: name, item_quality: (it && it.quality) || null, item_icon: (it && it.icon) || null, source: 'wowhead', item_source: null });
             toast(`${def.label}: ${name}`, 'ok');
             pendingRefresh = false;
             route();
@@ -3699,7 +3706,7 @@
             const taken = pair ? (items.find((x) => x.slot === pair) || {}).item_id : null;
             const it = opts.find((o) => o.bis && o.id !== taken) || opts.find((o) => o.id !== taken);
             if (!it) continue;
-            const row = { character_id: c.id, slot: sl.id, item_id: it.id, item_name: it.name, item_quality: it.quality, source: 'wowtbc', item_source: it.source || it.sourceType || null };
+            const row = { character_id: c.id, slot: sl.id, item_id: it.id, item_name: it.name, item_quality: it.quality, item_icon: it.icon || null, source: 'wowtbc', item_source: it.source || it.sourceType || null };
             await api.saveBisItem(row);
             items.push(row);
             n++;

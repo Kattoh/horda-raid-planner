@@ -123,7 +123,8 @@ async function wowtbcList(slug: string) {
         const g = info.get(it.id) ?? {};
         return { id: it.id, name: it.name ?? g.name, bis: !it.alternative, delta: it.delta ?? 0,
           quality: g.rarity ? String(g.rarity).toUpperCase() : null, ilvl: g.ilvl ?? null,
-          source: g.source ?? null, sourceType: g.source_type ?? null, slot: g.slot ?? null };
+          source: g.source ?? null, sourceType: g.source_type ?? null, slot: g.slot ?? null,
+          icon: g.icon ? `https://wow.zamimg.com/images/wow/icons/medium/${String(g.icon).toLowerCase()}.jpg` : null };
       });
     }
     phases.push({ key, label: key, slots });
@@ -148,7 +149,10 @@ Deno.serve(async (req) => {
       const token = await getToken();
       const item = await getJson(`https://${region}.api.blizzard.com/data/wow/item/${id}?namespace=static-forever-${region}&locale=es_MX`, token);
       if (item._status) return json({ error: `Blizzard no encontró el ítem ${id} (${item._status}).`, status: item._status }, 200);
-      return json({ id, name: item.name ?? null, quality: item.quality?.type ?? null, inventory_type: item.inventory_type?.type ?? null });
+      // Ícono del ítem (no es grave si Blizzard no lo tiene)
+      const media = await getJson(`https://${region}.api.blizzard.com/data/wow/media/item/${id}?namespace=static-forever-${region}`, token);
+      const icon = Array.isArray(media.assets) ? (media.assets.find((x: any) => x.key === "icon") || {}).value ?? null : null;
+      return json({ id, name: item.name ?? null, quality: item.quality?.type ?? null, inventory_type: item.inventory_type?.type ?? null, icon });
     }
 
     // Listas BiS de Warcraft Forever publicadas en wowtbc.gg (por especialización)

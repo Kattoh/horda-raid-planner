@@ -746,3 +746,8 @@ grant select, insert, update, delete on public.bis_items to authenticated;
 do $$ begin
   begin alter publication supabase_realtime add table public.bis_items; exception when duplicate_object then null; end;
 end $$;
+
+
+-- Íconos de los ítems (2026-12-03). Ya aplicado.
+alter table public.bis_items add column if not exists item_icon text;
+alter table public.loot      add column if not exists item_icon text;

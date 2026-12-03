@@ -481,3 +481,8 @@ label.av-cell:has(input:checked)::after { content: '✓'; }
 .bis-bar div { height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-2)); }
 #bis-core { width: auto; padding: 4px 8px; font-size: .85rem; }
 @media (max-width: 760px) { .bis-pick { min-width: 200px; } }
+
+/* ===== Íconos de ítems ===== */
+.item-icon { width: 20px; height: 20px; border-radius: 4px; border: 1px solid var(--q); vertical-align: -5px; margin-right: 5px; background: var(--bg-2); }
+.bis-table .item-icon { width: 30px; height: 30px; vertical-align: -10px; margin-right: 7px; }
+.item-link { white-space: normal; }
