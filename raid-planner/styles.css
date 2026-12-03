@@ -167,7 +167,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--g
 .form-error { color: #ffb3b0; font-size: .85rem; margin-top: 10px; min-height: 1em; }
 
 /* ----- Avisos ----- */
-.toasts { position: fixed; bottom: 16px; right: 16px; left: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 100; pointer-events: none; }
+.toasts { position: fixed; top: 72px; right: 16px; left: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 100; pointer-events: none; } /* arriba: abajo a la derecha está el aviso de Netlify */
 .toast { background: var(--panel-2); border: 1px solid var(--border); border-left: 4px solid var(--gold); padding: 10px 14px; border-radius: 8px; max-width: 380px; box-shadow: 0 6px 24px rgba(0,0,0,.5); pointer-events: auto; animation: slide .2s ease-out; }
 .toast.error { border-left-color: var(--danger); }
 .toast.ok { border-left-color: var(--ok); }
