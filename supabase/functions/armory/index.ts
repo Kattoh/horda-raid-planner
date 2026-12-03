@@ -47,11 +47,56 @@ async function getJson(url: string, token: string) {
 // Devuelve el nombre de un campo que puede venir como texto o como { name }
 const nm = (x: any): string | null => (x == null ? null : typeof x === "string" ? x : x.name ?? null);
 
+// ---------------------------------------------------------------------
+//  Sincronización: actualiza nivel, nivel de objeto, raza y hermandad de
+//  todos los personajes vinculados al Armory. La llama Supabase cada 6 h
+//  (pg_cron) y el botón "Actualizar niveles". Solo toca personajes que no
+//  se actualizaron en la última hora, así no se abusa de la API de Blizzard.
+// ---------------------------------------------------------------------
+async function syncAll(region: string) {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY");
+  const h = { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+  const cutoff = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const listRes = await fetch(`${url}/rest/v1/characters?select=id,name,surname,level,item_level,race,guild` +
+    `&armory_synced_at=lt.${encodeURIComponent(cutoff)}&surname=not.is.null&order=armory_synced_at.asc&limit=150`, { headers: h });
+  if (!listRes.ok) throw new Error(`No se pudo leer la lista de personajes (${listRes.status})`);
+  const chars: any[] = await listRes.json();
+  const token = await getToken();
+  const qs = `?namespace=profile-forever-${region}&locale=es_MX`;
+  let updated = 0, unchanged = 0, failed = 0;
+  const queue = [...chars];
+  await Promise.all([0, 1, 2, 3].map(async () => {
+    while (queue.length) {
+      const c = queue.shift();
+      const slug = encodeURIComponent(`${c.name}-${c.surname}`.toLowerCase());
+      const p = await getJson(`https://${region}.api.blizzard.com/profile/wow/character/${slug}${qs}`, token);
+      const patch: Record<string, unknown> = { armory_synced_at: new Date().toISOString() };
+      if (p._status) { failed++; } else {
+        const next = {
+          level: p.level ?? c.level,
+          item_level: p.equipped_item_level ?? p.average_item_level ?? c.item_level,
+          race: nm(p.race) ?? c.race,
+          guild: nm(p.guild),
+        };
+        if (next.level !== c.level || next.item_level !== c.item_level || next.race !== c.race || next.guild !== c.guild) updated++;
+        else unchanged++;
+        Object.assign(patch, next);
+      }
+      await fetch(`${url}/rest/v1/characters?id=eq.${c.id}`, { method: "PATCH", headers: h, body: JSON.stringify(patch) });
+    }
+  }));
+  return { checked: chars.length, updated, unchanged, failed };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { name, surname, region: reg, itemId } = await req.json();
+    const { name, surname, region: reg, itemId, sync } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
+
+    if (sync) return json(await syncAll(region));
 
     // Búsqueda de un ítem por su ID (para las reservas suaves)
     if (itemId) {
