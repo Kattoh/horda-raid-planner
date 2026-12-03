@@ -584,6 +584,10 @@
         });
         return { spec: slug, phases: [{ key: 'pre-raid', slots }], demo: true };
       },
+      async itemNames(ids) {
+        // Demo: nombres de ejemplo en los dos idiomas
+        return Object.fromEntries(ids.map((id) => [id, { es: null, en: `Example item ${id}` }]));
+      },
       async wowheadList(path) {
         const data = await this.wowtbcList(path);
         Object.values(data.phases[0].slots).forEach((l) => l.forEach((it, k) => { it.rank = ['BiS', 'Muy bueno', 'Bueno'][k]; it.delta = 0; it.id += 50000; it.name += ' (Wowhead)'; }));
@@ -815,6 +819,11 @@
         if (error) throw new Error('No se pudo conectar con wowtbc.gg.');
         if (data && data.error) throw new Error(data.error);
         return data;
+      },
+      async itemNames(ids) {
+        const { data, error } = await sb.functions.invoke('armory', { body: { names: ids, region: CFG.REGION || 'us' } });
+        if (error || !data || !data.names) throw new Error('No se pudieron traducir los nombres.');
+        return data.names;
       },
       async wowheadList(path) {
         const { data, error } = await sb.functions.invoke('armory', { body: { wowhead: path } });
@@ -1782,11 +1791,70 @@
   // =================================================================
   //  BOTÍN ENTREGADO (+ DKP)
   // =================================================================
+  // =================================================================
+  //  NOMBRES DE ÍTEMS EN ESPAÑOL O INGLÉS (cada jugador elige; se
+  //  recuerda en este navegador). Los nombres traducidos vienen de
+  //  Blizzard y se guardan 30 días. Todo nombre de ítem va en un
+  //  <span class="iname" data-item> y se cambia solo al cargar.
+  // =================================================================
+  const LANG_KEY = 'raidplanner_itemlang', NAMES_KEY = 'raidplanner_names_v1';
+  let itemLang = 'es';
+  try { itemLang = localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'es'; } catch (_) { /* sin almacenamiento */ }
+  let nameDb = {};
+  try { nameDb = JSON.parse(localStorage.getItem(NAMES_KEY) || '{}'); } catch (_) { nameDb = {}; }
+  const nameFresh = (id) => nameDb[id] && Date.now() - nameDb[id].at < 30 * 86400000;
+  const itemDisplayName = (id, fallback) => {
+    const n = nameDb[id];
+    return (n && n[itemLang]) || fallback || (n && (n.en || n.es)) || `Ítem ${id}`;
+  };
+  const inameHtml = (id, name) => `<span class="iname" data-item="${esc(id)}" data-orig="${esc(name || '')}">${esc(itemDisplayName(id, name))}</span>`;
+  const namesPending = new Set();
+  let namesTimer = null;
+  function refreshItemNames(root = document) {
+    root.querySelectorAll('.iname[data-item]').forEach((el) => {
+      const t = itemDisplayName(el.dataset.item, el.dataset.orig);
+      if (el.textContent !== t) el.textContent = t;
+    });
+  }
+  async function loadItemNames() {
+    namesTimer = null;
+    const ids = [...new Set([...document.querySelectorAll('.iname[data-item]')].map((el) => parseInt(el.dataset.item, 10)))]
+      .filter((id) => id > 0 && !nameFresh(id) && !namesPending.has(id));
+    if (ids.length) {
+      ids.forEach((id) => namesPending.add(id));
+      try {
+        const got = await api.itemNames(ids);
+        Object.entries(got || {}).forEach(([id, n]) => { nameDb[id] = { es: (n && n.es) || null, en: (n && n.en) || null, at: Date.now() }; });
+        const keys = Object.keys(nameDb);
+        if (keys.length > 3000) keys.sort((a, b) => nameDb[a].at - nameDb[b].at).slice(0, keys.length - 3000).forEach((k) => delete nameDb[k]);
+        try { localStorage.setItem(NAMES_KEY, JSON.stringify(nameDb)); } catch (_) { /* sin almacenamiento */ }
+      } catch (_) { /* se queda el nombre original */ }
+      ids.forEach((id) => namesPending.delete(id));
+    }
+    refreshItemNames();
+  }
+  const scheduleItemNames = () => { if (!namesTimer) namesTimer = setTimeout(loadItemNames, 60); };
+  new MutationObserver((muts) => {
+    if (muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.iname') || n.querySelector('.iname'))))) scheduleItemNames();
+  }).observe(document.body, { childList: true, subtree: true });
+  function setItemLang(lang) {
+    itemLang = lang === 'en' ? 'en' : 'es';
+    try { localStorage.setItem(LANG_KEY, itemLang); } catch (_) { /* sin almacenamiento */ }
+    document.querySelectorAll('.lang-seg .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lang === itemLang);
+      b.setAttribute('aria-checked', String(b.dataset.lang === itemLang));
+    });
+    refreshItemNames();
+  }
+  const langToggleHtml = () => `<div class="seg seg-sm lang-seg" role="radiogroup" aria-label="Idioma de los nombres de ítems">
+      ${[['es', 'Español'], ['en', 'English']].map(([k, l]) => `<button class="seg-btn${k === itemLang ? ' active' : ''}" role="radio" aria-checked="${k === itemLang}" data-action="item-lang" data-lang="${k}" title="Nombres de los ítems en ${l}">${l}</button>`).join('')}
+    </div>`;
+
   const itemIconHtml = (x) => (x.item_icon ? `<img class="item-icon" src="${esc(x.item_icon)}" alt="" decoding="async" referrerpolicy="no-referrer"
     style="--q:${QUALITY_COLOR[x.item_quality] || 'var(--border)'}" onerror="this.remove()">` : '');
   const lootItemLink = (x) => `<a class="item-link" href="${wowheadUrl(x.item_id)}" target="_blank" rel="noopener"
     data-item="${esc(x.item_id)}" data-name="${esc(x.item_name)}" data-q="${esc(x.item_quality || '')}"
-    style="color:${QUALITY_COLOR[x.item_quality] || 'var(--gold-2)'}">${itemIconHtml(x)}[${esc(x.item_name)}]</a>`;
+    style="color:${QUALITY_COLOR[x.item_quality] || 'var(--gold-2)'}">${itemIconHtml(x)}[${inameHtml(x.item_id, x.item_name)}]</a>`;
 
   function lootWinnerHtml(x, cById, pById) {
     const c = cById[x.character_id];
@@ -1865,6 +1933,7 @@
       <div class="panel">
         <div class="panel-head"><h2>💰 Botín entregado (${shown.length})</h2>
           <div class="btn-row">
+            ${langToggleHtml()}
             ${winners.length ? `<select id="loot-user" aria-label="Filtrar por jugador"><option value="">Todos los jugadores</option>
               ${winners.map((u) => `<option value="${esc(u)}" ${u === lootFilter.user ? 'selected' : ''}>${esc(pById[u].display_name)}</option>`).join('')}</select>` : ''}
             ${loot.length ? '<button class="btn small" data-action="csv-loot">⬇️ CSV</button>' : ''}
@@ -2287,10 +2356,8 @@
             ${cur.item_source ? `<div class="muted small">📍 ${esc(cur.item_source)}</div>` : ''}`
           : `<span class="muted">${s.optional ? '— (vacío si usas arma de dos manos)' : '— sin elegir —'}</span>`}</td>
         ${editable ? `<td class="bis-pick">
-          ${opts.length ? `<select class="bis-sel" data-slot="${s.id}" aria-label="Elegir ${esc(s.label)} de ${esc(src.label)}">
-            <option value="">Elegir de ${esc(src.label)}…</option>
-            ${opts.map((it) => `<option value="${it.id}" ${cur && cur.item_id === it.id ? 'selected' : ''}>${it.bis ? '⭐ ' : ''}${esc(it.name)}${it.rank && !it.bis ? ` (${esc(it.rank)})` : it.delta ? ` (${it.delta})` : ''}${it.source ? ' · ' + esc(it.source.length > 60 ? it.source.slice(0, 57) + '…' : it.source) : ''}</option>`).join('')}
-          </select>` : ''}
+          ${opts.length ? `<button class="ipick-btn" data-action="bis-pick" data-slot="${s.id}" aria-haspopup="listbox" aria-expanded="false">
+            <span>Elegir de ${esc(src.label)} <span class="muted small">(${opts.length})</span></span><span aria-hidden="true">▾</span></button>` : ''}
           <div class="bis-wh">
             <input class="bis-link" data-slot="${s.id}" placeholder="o pega un link de Wowhead" autocomplete="off" aria-label="Link de Wowhead para ${esc(s.label)}">
             <button class="btn small" data-action="bis-wh" data-slot="${s.id}">Usar</button>
@@ -2342,7 +2409,7 @@
       </div>` : ''}
 
       <div class="panel">
-        <div class="panel-head"><h2>🎯 Lista BiS</h2><span class="muted small">${n}/${BIS_REQUIRED} ranuras</span></div>
+        <div class="panel-head"><h2>🎯 Lista BiS</h2><div class="btn-row">${langToggleHtml()}<span class="muted small">${n}/${BIS_REQUIRED} ranuras</span></div></div>
         <div class="table-wrap"><table class="bis-table">
           <thead><tr><th>Ranura</th><th>Ítem</th>${editable ? '<th>Cambiar</th>' : ''}</tr></thead>
           <tbody>${BIS_SLOTS.map(row).join('')}</tbody>
@@ -2357,17 +2424,87 @@
       viewBisChar(charId);
     });
     $('#bis-phase').addEventListener('change', (e) => { bisUI.phase = e.target.value; viewBisChar(charId); });
-    document.querySelectorAll('.bis-sel').forEach((sel) => sel.addEventListener('change', async () => {
-      if (!sel.value) return;
-      const it = (phase.slots[sel.dataset.slot] || []).find((x) => String(x.id) === sel.value);
+    // Lo que usa el selector de ítems (con íconos) de cada ranura
+    bisUI.pick = async (slot, it) => {
       try {
-        await saveBisPick(c, items, sel.dataset.slot, { item_id: it.id, item_name: it.name, item_quality: it.quality,
+        await saveBisPick(c, items, slot, { item_id: it.id, item_name: it.name, item_quality: it.quality,
           item_icon: it.icon || null, source: bisUI.source, item_source: it.source || it.sourceType || null });
         pendingRefresh = false;
         viewBisChar(charId);
-      } catch (e) { toast(errMsg(e), 'error'); sel.value = ''; }
-    }));
+      } catch (e) { toast(errMsg(e), 'error'); }
+    };
+    bisUI.options = (slot) => ({ list: (phase && phase.slots[slot]) || [], current: bySlot[slot] ? bySlot[slot].item_id : null });
   }
+
+  // ---------- Selector de ítems con ícono (una lista propia: el <select> no muestra imágenes) ----------
+  let ipickEl = null, ipickBtn = null;
+  function closeItemPicker() {
+    if (ipickEl) ipickEl.remove();
+    if (ipickBtn) { ipickBtn.setAttribute('aria-expanded', 'false'); ipickBtn.focus({ preventScroll: true }); }
+    ipickEl = null; ipickBtn = null;
+  }
+  function placeItemPicker() {
+    if (!ipickEl || !ipickBtn) return;
+    const r = ipickBtn.getBoundingClientRect(), m = 8;
+    const w = Math.min(420, innerWidth - 2 * m);
+    ipickEl.style.width = w + 'px';
+    ipickEl.style.left = Math.max(m, Math.min(r.right - w, innerWidth - w - m)) + 'px';
+    const below = innerHeight - r.bottom - m, above = r.top - m;
+    const up = below < 260 && above > below;
+    ipickEl.style.maxHeight = Math.max(160, Math.min(420, up ? above : below) - 4) + 'px';
+    ipickEl.style.top = up ? '' : (r.bottom + 4) + 'px';
+    ipickEl.style.bottom = up ? (innerHeight - r.top + 4) + 'px' : '';
+  }
+  function openItemPicker(btn) {
+    const same = ipickBtn === btn;
+    closeItemPicker();
+    if (same || !bisUI.options) return;
+    const slot = btn.dataset.slot;
+    const { list, current } = bisUI.options(slot);
+    ipickBtn = btn;
+    btn.setAttribute('aria-expanded', 'true');
+    ipickEl = document.createElement('div');
+    ipickEl.className = 'ipick';
+    ipickEl.setAttribute('role', 'listbox');
+    ipickEl.setAttribute('aria-label', 'Elegir ítem');
+    ipickEl.innerHTML = list.map((it, i) => {
+      const rank = it.rank ? it.rank : it.bis ? 'BiS' : it.delta ? String(it.delta) : '';
+      return `<button class="ipick-opt item-link${current === it.id ? ' current' : ''}" role="option" aria-selected="${current === it.id}" data-i="${i}"
+          data-item="${esc(it.id)}" data-name="${esc(it.name)}" data-q="${esc(it.quality || '')}">
+        ${itemIconHtml({ item_icon: it.icon, item_quality: it.quality })}
+        <span class="ipick-main"><span class="ipick-name" style="color:${QUALITY_COLOR[it.quality] || 'var(--gold-2)'}">${inameHtml(it.id, it.name)}</span>
+          ${it.source ? `<span class="ipick-src">📍 ${esc(it.source)}</span>` : ''}</span>
+        ${rank ? `<span class="badge${it.bis ? ' st-completada' : ''}">${it.bis ? '⭐ ' : ''}${esc(rank)}</span>` : ''}
+      </button>`;
+    }).join('');
+    document.body.appendChild(ipickEl);
+    placeItemPicker();
+    ipickEl.addEventListener('click', (e) => {
+      const o = e.target.closest('.ipick-opt');
+      if (!o) return;
+      e.preventDefault();
+      const it = list[+o.dataset.i];
+      hideTip();
+      closeItemPicker();
+      bisUI.pick(slot, it);
+    });
+    ipickEl.addEventListener('keydown', (e) => {
+      const opts = [...ipickEl.querySelectorAll('.ipick-opt')];
+      const k = opts.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); (opts[k + 1] || opts[0]).focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); (opts[k - 1] || opts[opts.length - 1]).focus(); }
+    });
+    (ipickEl.querySelector('.ipick-opt.current') || ipickEl.querySelector('.ipick-opt')).focus({ preventScroll: true });
+    const cur = ipickEl.querySelector('.ipick-opt.current');
+    if (cur) cur.scrollIntoView({ block: 'nearest' });
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ipickEl) { hideTip(); closeItemPicker(); } });
+  document.addEventListener('mousedown', (e) => {
+    if (ipickEl && !ipickEl.contains(e.target) && !(ipickBtn && ipickBtn.contains(e.target))) closeItemPicker();
+  });
+  window.addEventListener('resize', () => placeItemPicker());
+  window.addEventListener('scroll', (e) => { if (ipickEl && !(e.target instanceof Node && ipickEl.contains(e.target))) placeItemPicker(); }, true);
+  window.addEventListener('hashchange', () => { if (ipickEl) closeItemPicker(); });
 
   // Guarda una pieza (evita repetir el mismo anillo o abalorio en las dos ranuras)
   async function saveBisPick(c, items, slot, item) {
@@ -2399,6 +2536,7 @@
           <div class="btn-row">
             <select id="bis-core" aria-label="Filtrar por core"><option value="">${inCore ? 'Todos' : 'Principales del clan'}</option>
               ${visibleCores.map((c) => `<option value="${esc(c.id)}" ${bisAllUI.core === c.id ? 'selected' : ''}>Core: ${esc(c.name)}</option>`).join('')}</select>
+            ${langToggleHtml()}
             ${isLeader() ? `<button class="btn small primary" data-action="bis-export-all">📋 Exportar a Gargul</button>` : ''}
           </div></div>
         <p class="muted small" style="margin-top:0">Cada jugador elige una pieza por ranura y confirma su lista; después solo un admin puede cambiarla.
@@ -3745,6 +3883,12 @@
           await api.deleteBisItem(bisUI.charId, el.dataset.slot);
           route();
           break;
+        case 'bis-pick':
+          openItemPicker(el);
+          break;
+        case 'item-lang':
+          setItemLang(el.dataset.lang);
+          break;
         case 'bis-source': {
           if (el.dataset.src === bisUI.source) return;
           const chars = await api.listCharacters();
@@ -4201,7 +4345,7 @@ ${SITE_URL()}#/raid/${id}`);
     const icon = a.querySelector('img') ? a.querySelector('img').src : '';
     const color = QUALITY_COLOR[d.quality || a.dataset.q] || '#ffffff';
     return `<div class="tt-head">${icon ? `<img src="${esc(icon)}" alt="" class="tt-icon">` : ''}
-        <div class="tt-name" style="color:${color}">${esc(d.name || a.dataset.name || 'Ítem')}</div></div>
+        <div class="tt-name" style="color:${color}">${esc(itemDisplayName(d.id || a.dataset.item, itemLang === 'es' ? (d.name || a.dataset.name) : (a.dataset.name || d.name)))}</div></div>
       ${d.level ? `<div class="tt-line tt-level">${esc(d.level)}</div>` : ''}
       ${(d.lines || []).map((x) => (x.l === '' ? '<div class="tt-gap"></div>'
         : `<div class="tt-line"${x.c ? ` style="color:${esc(x.c)}"` : ''}><span>${esc(x.l)}</span>${x.r ? `<span class="tt-r">${esc(x.r)}</span>` : ''}</div>`)).join('')}

@@ -507,3 +507,21 @@ label.av-cell:has(input:checked)::after { content: '✓'; }
 .seg-btn + .seg-btn { border-left: 1px solid var(--border); }
 .seg-btn:hover { background: rgba(255, 255, 255, .06); }
 .seg-btn.active { background: var(--gold); color: #1a1408; font-weight: 600; }
+.seg-sm { margin: 0; }
+.seg-sm .seg-btn { padding: 4px 10px; font-size: .85em; }
+
+/* Selector de ítems con ícono (BiS) */
+.ipick-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 34px;
+  background: var(--bg-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; text-align: left; }
+.ipick-btn:hover, .ipick-btn[aria-expanded="true"] { border-color: var(--gold); }
+.ipick { position: fixed; z-index: 250; overflow-y: auto; background: var(--panel); border: 1px solid var(--gold); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .6); padding: 4px; }
+.ipick-opt { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: 0; border-radius: 6px;
+  padding: 6px 8px; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.ipick-opt:hover, .ipick-opt:focus-visible { background: var(--panel-2); outline: none; }
+.ipick-opt.current { background: rgba(212, 169, 74, .14); box-shadow: inset 3px 0 0 var(--gold); }
+.ipick-opt .item-icon { width: 32px; height: 32px; flex: none; margin: 0; }
+.ipick-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ipick-name { font-weight: 600; }
+.ipick-src { color: var(--muted); font-size: .8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ipick-opt .badge { flex: none; white-space: nowrap; }
