@@ -1,3 +1,4 @@
+import * as webpush from "jsr:@negrel/webpush@0.5.0";
 // =====================================================================
 //  Función "armory" de Supabase (Edge Function)
 //  Busca un personaje de WoW Forever en la API oficial de Blizzard.
@@ -390,6 +391,104 @@ async function itemNames(list: unknown[], region: string) {
 }
 
 // ---------------------------------------------------------------------
+//  Avisos al celular (Web Push). Las claves VAPID se crean solas la
+//  primera vez y se guardan en la tabla privada push_config (solo esta
+//  función puede leerla). La base de datos deja los avisos en la cola
+//  push_outbox; aquí se envían a cada dispositivo suscrito (push_subs).
+// ---------------------------------------------------------------------
+function restHeaders() {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY");
+  return { url, h: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" } };
+}
+async function rest(path: string, init: RequestInit = {}) {
+  const { url, h } = restHeaders();
+  const r = await fetch(`${url}/rest/v1/${path}`, { ...init, headers: { ...h, ...(init.headers ?? {}) } });
+  if (!r.ok) throw new Error(`Base de datos (${r.status}): ${(await r.text()).slice(0, 200)}`);
+  const t = await r.text();
+  return t ? JSON.parse(t) : null;
+}
+
+let vapidCache: { keys: CryptoKeyPair; publicKey: string } | null = null;
+async function getVapid() {
+  if (vapidCache) return vapidCache;
+  let row = (await rest("push_config?id=eq.1&select=*"))?.[0];
+  if (!row) {
+    const pair = await webpush.generateVapidKeys({ extractable: true });
+    const exported = await webpush.exportVapidKeys(pair);
+    const publicKey = await webpush.exportApplicationServerKey(pair);
+    // Si otra llamada la creó al mismo tiempo, se queda la primera
+    await rest("push_config?on_conflict=id", {
+      method: "POST", headers: { Prefer: "resolution=ignore-duplicates" },
+      body: JSON.stringify({ id: 1, public_key: publicKey, public_jwk: exported.publicKey, private_jwk: exported.privateKey }),
+    });
+    row = (await rest("push_config?id=eq.1&select=*"))[0];
+  }
+  const keys = await webpush.importVapidKeys({ publicKey: row.public_jwk, privateKey: row.private_jwk });
+  vapidCache = { keys, publicKey: row.public_key };
+  return vapidCache;
+}
+
+const PUSH_PREF: Record<string, string | null> = { new: "want_new", remind: "want_remind", wait: "want_wait", test: null };
+
+async function pushFlush() {
+  // Toma los avisos pendientes (marcarlos primero evita mandarlos dos veces)
+  const now = new Date().toISOString();
+  // Las raids nuevas esperan 1 minuto, por si llegan varias juntas (raids repetidas)
+  const young = new Date(Date.now() - 60 * 1000).toISOString();
+  const rows: any[] = await rest(`push_outbox?sent_at=is.null&or=${encodeURIComponent(`(kind.neq.new,created_at.lt."${young}")`)}&select=*`, {
+    method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ sent_at: now }),
+  }) ?? [];
+  if (!rows.length) return { sent: 0, messages: 0 };
+  const fresh = rows.filter((x) => Date.now() - new Date(x.created_at).getTime() < 6 * 3600 * 1000);   // los muy viejos ya no sirven
+  if (!fresh.length) return { sent: 0, messages: 0 };
+  const subs: any[] = await rest("push_subs?select=*") ?? [];
+  const { keys } = await getVapid();
+  const site = (await rest("clan_settings?key=eq.site_url&select=value"))?.[0]?.value || "https://horda-de-aventura.netlify.app";
+  const server = await webpush.ApplicationServer.new({ contactInformation: site, vapidKeys: keys });
+
+  const jobs: { row: any; sub: any }[] = [];
+  for (const row of fresh) {
+    const pref = PUSH_PREF[row.kind];
+    for (const sub of subs) {
+      if (row.user_id ? sub.user_id !== row.user_id : sub.user_id === row.exclude_user) continue;
+      if (pref && sub[pref] === false) continue;
+      jobs.push({ row, sub });
+    }
+  }
+  const counts: Record<number, number> = {};
+  const gone: string[] = [];
+  const okSubs = new Set<string>();
+  let errors = 0;
+  await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
+    while (jobs.length) {
+      const { row, sub } = jobs.shift()!;
+      const many = row.kind === "new" && row.extra > 0;
+      const payload = JSON.stringify({
+        title: many ? `📅 ${row.extra + 1} raids nuevas: ${String(row.title).replace(/^📅 Nueva raid: /, "")}` : row.title,
+        body: many ? "La primera es el {at}. ¡Inscríbete!" : row.body,
+        url: many ? "./#/calendario" : (row.url || "./"), tag: row.tag || `rp-${row.id}`, at: row.at ?? null,
+      });
+      try {
+        await server.subscribe({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } })
+          .pushTextMessage(payload, { ttl: row.kind === "remind" ? 3600 : 86400, urgency: webpush.Urgency.High });
+        counts[row.id] = (counts[row.id] ?? 0) + 1;
+        okSubs.add(sub.endpoint);
+      } catch (e: any) {
+        const st = e?.response?.status;
+        if (st === 404 || st === 410) gone.push(sub.endpoint);   // el dispositivo ya no existe
+        else { errors++; console.warn("push", st, String(e)); }
+      }
+    }
+  }));
+  for (const ep of new Set(gone)) await rest(`push_subs?endpoint=eq.${encodeURIComponent(ep)}`, { method: "DELETE" });
+  for (const ep of okSubs) await rest(`push_subs?endpoint=eq.${encodeURIComponent(ep)}`, { method: "PATCH", body: JSON.stringify({ last_ok_at: now }) });
+  for (const row of fresh) await rest(`push_outbox?id=eq.${row.id}`, { method: "PATCH", body: JSON.stringify({ sent_count: counts[row.id] ?? 0 }) });
+  return { messages: fresh.length, sent: Object.values(counts).reduce((a, b) => a + b, 0), removed: new Set(gone).size, errors };
+}
+
+// ---------------------------------------------------------------------
 //  Tooltip: convierte la "vista previa" del ítem de Blizzard en líneas
 //  { l: texto izquierda, r: texto derecha, c: color } listas para mostrar.
 //  Se guarda 1 día en memoria.
@@ -453,10 +552,14 @@ async function itemTooltip(id: number, region: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names } = await req.json();
+    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names, push_key, push_flush } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
 
     if (sync) return json(await syncAll(region));
+
+    // Avisos al celular: clave pública para suscribirse, y envío de la cola
+    if (push_key) return json({ key: (await getVapid()).publicKey });
+    if (push_flush) return json(await pushFlush());
 
     // Búsqueda de un ítem por su ID (para las reservas suaves)
     if (itemId) {

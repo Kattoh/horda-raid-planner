@@ -560,3 +560,8 @@ button.boss-chip:hover { border-color: var(--gold); color: var(--text); }
 .got-cell { display: flex; align-items: center; gap: 6px; }
 .got-bar > div { background: var(--ok) !important; }
 tr.bis-got td { background: rgba(92, 184, 92, .06); }
+
+/* Avisos al celular */
+.push-prefs { display: flex; flex-direction: column; gap: 8px; }
+.push-prefs .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.push-prefs input { width: 18px; height: 18px; accent-color: var(--gold); }

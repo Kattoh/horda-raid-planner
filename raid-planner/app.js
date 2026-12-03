@@ -514,6 +514,19 @@
         if (!me || me.role !== 'admin') throw new Error('No tienes permiso para hacer eso.');
         d.settings[key] = value; save();
       },
+      // ----- Avisos al celular (en la demo no hay servidor: la prueba se muestra en este navegador) -----
+      async pushKey() { return null; },
+      async getPushSub(endpoint) { return clone((d.push_subs || []).find((x) => x.endpoint === endpoint) || null); },
+      async savePushSub(row) {
+        d.push_subs = (d.push_subs || []).filter((x) => x.endpoint !== row.endpoint);
+        d.push_subs.push({ want_new: true, want_remind: true, want_wait: true, ...row, user_id: d.currentUserId }); save();
+      },
+      async updatePushPrefs(endpoint, prefs) {
+        const x = (d.push_subs || []).find((y) => y.endpoint === endpoint);
+        if (x) { Object.assign(x, prefs); save(); }
+      },
+      async deletePushSub(endpoint) { d.push_subs = (d.push_subs || []).filter((x) => x.endpoint !== endpoint); save(); },
+      async pushTest() { return { demo: true }; },
       // ----- Jefes derrotados -----
       async listBossKills(raidId) { return clone(d.boss_kills.filter((x) => !raidId || x.raid_id === raidId)); },
       async setBossKill(raidId, instance, boss, killed) {
@@ -743,6 +756,30 @@
       async saveSetting(key, value) {
         must(await sb.from('clan_settings').upsert(
           { key, value, is_public: key !== 'discord_webhook', updated_at: new Date().toISOString() }, { onConflict: 'key' }));
+      },
+      // ----- Avisos al celular -----
+      async pushKey() {
+        const { data, error } = await sb.functions.invoke('armory', { body: { push_key: true } });
+        if (error || !data || !data.key) throw new Error('No se pudo preparar los avisos. Inténtalo más tarde.');
+        return data.key;
+      },
+      async getPushSub(endpoint) {
+        const { data, error } = await sb.from('push_subs').select('*').eq('endpoint', endpoint).maybeSingle();
+        return error ? null : data;
+      },
+      async savePushSub(row) {
+        must(await sb.from('push_subs').upsert({ ...row, user_id: S.uid }, { onConflict: 'endpoint' }));
+      },
+      async updatePushPrefs(endpoint, prefs) {
+        must(await sb.from('push_subs').update(prefs).eq('endpoint', endpoint).select('endpoint'));
+      },
+      async deletePushSub(endpoint) { must(await sb.from('push_subs').delete().eq('endpoint', endpoint).select('endpoint')); },
+      async pushTest() {
+        must(await sb.from('push_outbox').insert({ kind: 'test', user_id: S.uid, title: '🔔 Prueba de avisos',
+          body: '¡Listo! Así te llegarán los avisos de las raids.', url: './#/perfil', tag: 'test' }));
+        const { data, error } = await sb.functions.invoke('armory', { body: { push_flush: true } });
+        if (error) throw new Error('No se pudo enviar la prueba.');
+        return data;
       },
       // ----- Jefes derrotados -----
       async listBossKills(raidId) {
@@ -3371,7 +3408,8 @@
           ${contact ? '<button class="btn danger" data-action="del-wa">Quitar</button>' : ''}
         </div>
         <p class="small muted" id="wa-msg" style="margin:6px 0 0">Escríbelo con el código de país (Chile +56, Argentina +54, México +52, Perú +51…).</p>
-      </div>` : isLeader() ? `<div class="panel"><div class="panel-head"><h2>📱 WhatsApp</h2>
+      </div>
+      <div class="panel" id="push-panel"><div class="panel-head"><h2>🔔 Avisos en este dispositivo</h2></div><p class="muted small">Revisando…</p></div>` : isLeader() ? `<div class="panel"><div class="panel-head"><h2>📱 WhatsApp</h2>
         ${contact ? '<span class="badge st-completada">✓ Habilitado</span>' : '<span class="badge">No habilitado</span>'}</div>
         <p class="muted small" style="margin:0">${contact ? 'Puedes pedirle confirmación directo a su WhatsApp desde cada raid (✋ Pedir confirmación).' : 'Todavía no guarda su WhatsApp en su perfil.'}</p></div>` : ''}
 
@@ -3422,6 +3460,122 @@
           </tr>`).join('')}</tbody></table></div>`
           : '<p class="muted">Sin ajustes manuales.</p>'}
       </div>`;
+    if (own) renderPushPanel();
+  }
+
+  // =================================================================
+  //  AVISOS AL CELULAR (Web Push)
+  //  Android/PC: funcionan desde el navegador. iPhone: solo con la app
+  //  instalada en la pantalla de inicio (iOS 16.4 o más nuevo).
+  // =================================================================
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const b64ToBytes = (b64) => {
+    const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(s, (c) => c.charCodeAt(0));
+  };
+  async function currentPushSub() {
+    if (!pushSupported()) return null;
+    if (DEMO) {   // la demo no tiene servidor de avisos: guarda un dispositivo ficticio
+      let ep = null;
+      try { ep = localStorage.getItem('raidplanner_demo_push'); } catch (_) { /* sin almacenamiento */ }
+      return ep ? { endpoint: ep, unsubscribe: async () => { try { localStorage.removeItem('raidplanner_demo_push'); } catch (_) { /* nada */ } } } : null;
+    }
+    const reg = await navigator.serviceWorker.getRegistration();
+    return reg ? reg.pushManager.getSubscription() : null;
+  }
+  const PUSH_KINDS = [
+    ['want_new', '📅 Raid nueva en el calendario'],
+    ['want_remind', '⏰ Recordatorios: 24 horas y 1 hora antes de tus raids'],
+    ['want_wait', '✅ Cuando entras desde la lista de espera'],
+  ];
+  async function renderPushPanel() {
+    const el = $('#push-panel');
+    if (!el) return;
+    const head = (badge) => `<div class="panel-head"><h2>🔔 Avisos en este dispositivo</h2>${badge}</div>`;
+    const intro = '<p class="muted small" style="margin-top:0">Te llegan al celular o al computador como cualquier notificación, aunque no tengas la web abierta. Se activan en cada dispositivo por separado.</p>';
+    if (!pushSupported()) {
+      el.innerHTML = head('<span class="badge">No disponible</span>') + intro + (isIos() && !isStandalone()
+        ? `<div class="warnings">📱 En iPhone primero instala la app: en Safari toca <b>Compartir</b> → <b>Agregar a pantalla de inicio</b>, ábrela desde ese ícono y vuelve aquí. (Necesitas iOS 16.4 o más nuevo.)</div>`
+        : '<div class="warnings">Este navegador no permite avisos. Prueba con Chrome, Edge, Firefox o Safari actualizados.</div>');
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      el.innerHTML = head('<span class="badge">Bloqueados</span>') + intro +
+        '<div class="warnings">🚫 Bloqueaste las notificaciones de esta web. Para activarlas: toca el 🔒 junto a la dirección (o abre los ajustes del navegador) → <b>Notificaciones</b> → <b>Permitir</b>, y recarga la página.</div>';
+      return;
+    }
+    const sub = await currentPushSub();
+    const row = sub ? await api.getPushSub(sub.endpoint) : null;
+    if (!sub || !row) {
+      el.innerHTML = head('<span class="badge">Desactivados</span>') + intro +
+        `<button class="btn primary" data-action="push-on">🔔 Activar avisos aquí</button>
+        <p class="muted small" id="push-msg" style="margin:8px 0 0">El navegador te preguntará si permites las notificaciones: toca <b>Permitir</b>.</p>`;
+      return;
+    }
+    el.innerHTML = head('<span class="badge st-completada">✓ Activados</span>') + intro +
+      `<div class="push-prefs">${PUSH_KINDS.map(([k, l]) => `<label class="check"><input type="checkbox" class="push-pref" data-k="${k}" ${row[k] !== false ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn" data-action="push-test">📨 Enviarme una prueba</button>
+        <button class="btn danger" data-action="push-off">Desactivar aquí</button>
+      </div>
+      <p class="muted small" id="push-msg" style="margin:8px 0 0"></p>`;
+    el.querySelectorAll('.push-pref').forEach((cb) => cb.addEventListener('change', async () => {
+      try { await api.updatePushPrefs(sub.endpoint, { [cb.dataset.k]: cb.checked }); toast('Preferencia guardada.', 'ok'); }
+      catch (e) { toast(errMsg(e), 'error'); cb.checked = !cb.checked; }
+    }));
+  }
+  async function pushOn(btn) {
+    const msg = $('#push-msg');
+    btn.disabled = true;
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { renderPushPanel(); return; }
+      const reg = await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        const key = await api.pushKey();
+        if (!key) {   // demo: sin servidor de avisos
+          const ep = 'demo-' + Date.now();
+          await api.savePushSub({ endpoint: ep, p256dh: 'demo', auth: 'demo', user_agent: navigator.userAgent.slice(0, 200) });
+          try { localStorage.setItem('raidplanner_demo_push', ep); } catch (_) { /* sin almacenamiento */ }
+          toast('Modo demo: los avisos de prueba se muestran en este navegador.', 'ok');
+          renderPushPanel();
+          return;
+        }
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+      }
+      const j = sub.toJSON();
+      await api.savePushSub({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent.slice(0, 200) });
+      toast('🔔 Avisos activados en este dispositivo.', 'ok');
+      renderPushPanel();
+    } catch (e) {
+      if (msg) msg.textContent = '⚠️ ' + errMsg(e);
+      btn.disabled = false;
+    }
+  }
+  async function pushOff() {
+    const sub = await currentPushSub();
+    if (sub) {
+      try { await api.deletePushSub(sub.endpoint); } catch (_) { /* ya no estaba */ }
+      await sub.unsubscribe().catch(() => {});
+    }
+    toast('Avisos desactivados en este dispositivo.', 'ok');
+    renderPushPanel();
+  }
+  async function pushTest(btn) {
+    const msg = $('#push-msg');
+    btn.disabled = true;
+    try {
+      const r = await api.pushTest();
+      if (r && r.demo) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.showNotification('🔔 Prueba de avisos', { body: '¡Listo! Así te llegarán los avisos de las raids (demo).', icon: 'icons/icon-192.png', tag: 'test' });
+        if (msg) msg.textContent = 'Listo: debería aparecer la notificación.';
+      } else if (msg) {
+        msg.textContent = r && r.sent ? '✅ Enviado. Debería llegarte en unos segundos.' : '⚠️ No se pudo entregar. Desactiva y vuelve a activar los avisos aquí.';
+      }
+    } catch (e) { if (msg) msg.textContent = '⚠️ ' + errMsg(e); } finally { btn.disabled = false; }
   }
 
   function charCard(c, own, bisN = 0) {
@@ -4028,6 +4182,9 @@
           await api.deleteBisItem(bisUI.charId, el.dataset.slot);
           route();
           break;
+        case 'push-on': await pushOn(el); break;
+        case 'push-off': await pushOff(); break;
+        case 'push-test': await pushTest(el); break;
         case 'boss-kill': {
           const on = el.getAttribute('aria-pressed') !== 'true';
           el.disabled = true;
