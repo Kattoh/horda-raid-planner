@@ -1000,7 +1000,7 @@
     const personHtml = (s) => {
       const c = charOf(s), p = pById[s.user_id];
       return `<div class="signup-row">
-        <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>` : ''}
+        <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span>` : ''}
           <a class="muted small" href="#/perfil/${esc(s.user_id)}">${esc(p ? p.display_name : 'Jugador')}</a></div>
         ${s.comment ? `<div class="small muted">💬 ${esc(s.comment)}</div>` : ''}
       </div>`;
@@ -1049,7 +1049,7 @@
         : `<div class="form-grid">
             <div class="field"><label for="su-char">Personaje</label>
               <select id="su-char">${myChars.map((c) => `<option value="${esc(c.id)}" ${c.id === myCharId ? 'selected' : ''}>
-                ${esc(c.name)} · ${esc(c.class)} ${ROLES[c.role].icon}</option>`).join('')}</select></div>
+                ${esc(fullName(c))} · ${esc(c.class)} ${ROLES[c.role].icon}</option>`).join('')}</select></div>
             <div class="field"><label for="su-comment">Comentario (opcional)</label>
               <input id="su-comment" maxlength="140" placeholder="Ej: llego 15 min tarde" value="${esc(mine ? mine.comment : '')}"></div>
           </div>
@@ -1070,7 +1070,7 @@
           const att = attuneForInstance(r.instance);
           if (!att) return '';
           const missing = going.map(charOf).filter((c) => c && !reqOf(c).attune.includes(att.id));
-          return missing.length ? `<div class="warnings" style="margin-bottom:12px">⚠️ Sin “${esc(att.label)}” (según su perfil): ${missing.map((c) => esc(c.name)).join(', ')}</div>` : '';
+          return missing.length ? `<div class="warnings" style="margin-bottom:12px">⚠️ Sin “${esc(att.label)}” (según su perfil): ${missing.map((c) => esc(fullName(c))).join(', ')}</div>` : '';
         })()}
         <div class="roles-grid">${roleGroup('tanque')}${roleGroup('sanador')}${roleGroup('dps')}</div>
         <div class="roles-grid" style="margin-top:14px">
@@ -1079,7 +1079,7 @@
           ${core ? `<div class="role-col"><h3>⏳ Aún no responden (${pendingUsers.length})</h3>
             ${pendingUsers.length ? pendingUsers.map((uid) => {
               const c = mainByUser[uid], p = pById[uid];
-              return `<div class="signup-row"><div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span> ` : ''}
+              return `<div class="signup-row"><div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span> ` : ''}
                 <a class="muted small" href="#/perfil/${esc(uid)}">${esc(p ? p.display_name : 'Jugador')}</a></div></div>`;
             }).join('') : '<p class="muted small">¡Todos respondieron!</p>'}</div>` : ''}
         </div>
@@ -1115,7 +1115,7 @@
   // Nombre para los mensajes: el personaje principal (o el de la inscripción) y, si no hay, el nombre de Discord
   const waName = (uid, ctx, charId) => {
     const c = (charId && ctx.cById[charId]) || ctx.mainByUser[uid];
-    return c ? c.name : ((ctx.pById[uid] || {}).display_name || 'Jugador');
+    return c ? fullName(c) : ((ctx.pById[uid] || {}).display_name || 'Jugador');
   };
   const waList = (arr) => (arr.length ? arr.join(', ') : '—');
   const dayWord = (d) => {
@@ -1179,7 +1179,7 @@
 
   function waCoreText(core, members, cById) {
     const nG = Math.max(core.size / 5, ...members.map((m) => m.group_no || 0));
-    const nm = (m) => cById[m.character_id].name;
+    const nm = (m) => fullName(cById[m.character_id]);
     const lines = [`🏰 Core *${core.name}* publicado`];
     for (let i = 1; i <= nG; i++) {
       const g = members.filter((m) => m.group_no === i);
@@ -1261,7 +1261,7 @@
         const st = signupOf[u] ? SIGNUP_STATUS[signupOf[u].status] : null;
         const c = (signupOf[u] && cById[signupOf[u].character_id]) || mainByUser[u];
         return `<div class="cf-row">
-          <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span> ` : ''}<span class="muted small">${esc(pById[u].display_name)}</span>
+          <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span> ` : ''}<span class="muted small">${esc(pById[u].display_name)}</span>
             <span class="badge">${st ? st.icon + ' ' + st.label : '⏳ Sin responder'}</span></div>
           ${phone[u] ? `<a class="btn small wa-btn cf-send" href="${esc(waUrl(confirmPersonalText(r, nameOf(u)), phone[u]))}" target="_blank" rel="noopener">📲 Enviar</a>`
             : '<span class="muted small" title="Todavía no guarda su WhatsApp en su perfil">sin número</span>'}
@@ -1389,7 +1389,7 @@
           <td class="wrap">${itemLink(item)} <span class="muted small">#${item.item_id}</span></td>
           <td class="num">${list.length > 1 ? `<b class="gold">${list.length}</b>` : 1}</td>
           <td class="wrap">${list.map((x) => { const c = charOfRes(x); return `<span class="sr-who">${c
-            ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>` : esc((pById[x.user_id] || {}).display_name || '?')}${leader && x.user_id !== S.uid
+            ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span>` : esc((pById[x.user_id] || {}).display_name || '?')}${leader && x.user_id !== S.uid
             ? `<button class="sr-x" data-action="sr-del" data-id="${esc(x.id)}" title="Quitar reserva">✕</button>` : ''}</span>`; }).join(' ')}</td>
         </tr>`).join('')}</tbody></table></div>
         <p class="muted small" style="margin:8px 0 0">${reserves.length} reservas de ${players} jugadores · ${items.filter((i) => i.list.length > 1).length} ítems con competencia.</p>`
@@ -1523,7 +1523,7 @@
   function lootWinnerHtml(x, cById, pById) {
     const c = cById[x.character_id];
     const p = pById[x.user_id];
-    if (c) return `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>${p ? ` <a class="muted small" href="#/perfil/${esc(p.id)}">${esc(p.display_name)}</a>` : ''}`;
+    if (c) return `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span>${p ? ` <a class="muted small" href="#/perfil/${esc(p.id)}">${esc(p.display_name)}</a>` : ''}`;
     if (p) return `<a href="#/perfil/${esc(p.id)}">${esc(x.winner)}</a>`;
     return `${esc(x.winner)} <span class="muted small" title="No coincide con ningún personaje del Raid Planner">(sin perfil)</span>`;
   }
@@ -1582,7 +1582,7 @@
           <tbody>${rows.map((s, i) => { const m = mainOf[s.user_id]; return `<tr>
             <td class="muted">${i + 1}</td>
             <td><a class="player-cell" href="#/perfil/${esc(s.user_id)}">${avatarHtml(pById[s.user_id])}<span>${esc(pById[s.user_id].display_name)}</span></a></td>
-            <td>${m ? `<span class="cls" style="--cls:${classColor(m.class)}">${esc(m.name)}</span>` : '<span class="muted">—</span>'}</td>
+            <td>${m ? `<span class="cls" style="--cls:${classColor(m.class)}">${esc(fullName(m))}</span>` : '<span class="muted">—</span>'}</td>
             <td class="num">${esc(s.score ?? 0)}</td>
             <td class="num">${s.gastado ? `−${esc(s.gastado)}` : '<span class="muted">0</span>'}</td>
             <td class="num"><b class="${(s.dkp || 0) < 0 ? 'neg' : 'gold'}">${esc(s.dkp ?? 0)}</b></td>
@@ -1682,7 +1682,7 @@
           return false;
         }
         await api.addLoot([{ ...row, item_id: parsed.id, item_name: name, item_quality: quality, source: 'manual' }]);
-        toast(`Registrado: ${name} → ${c.name}`, 'ok');
+        toast(`Registrado: ${name} → ${fullName(c)}`, 'ok');
       }
       route();
     });
@@ -1918,7 +1918,7 @@
     const who = (uid) => {
       const s = signByUser[uid];
       const c = (s && cById[s.character_id]) || mainByUser[uid];
-      return `<div class="att-who">${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span> ` : ''}
+      return `<div class="att-who">${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span> ` : ''}
         <span class="muted small">${esc(pById[uid].display_name)}</span>
         <span class="small muted">${s ? '· dijo ' + SIGNUP_STATUS[s.status].icon : '· no respondió'}</span></div>`;
     };
@@ -2067,9 +2067,9 @@
       const c = cById[m.character_id], p = pById[c.user_id], r = ROLES[c.role];
       return `<div class="core-chip" ${leader ? 'draggable="true"' : ''} data-char="${esc(c.id)}" style="--cls:${classColor(c.class)}">
         <span class="role-ico" title="${r.label}">${r.icon}</span>
-        <span class="chip-main"><span class="chip-name">${esc(c.name)}</span>
+        <span class="chip-main"><span class="chip-name">${esc(fullName(c))}</span>
           <span class="chip-player">${esc(p ? p.display_name : '')}</span></span>
-        ${leader ? `<select class="move-sel" data-char="${esc(c.id)}" aria-label="Mover a ${esc(c.name)}">
+        ${leader ? `<select class="move-sel" data-char="${esc(c.id)}" aria-label="Mover a ${esc(fullName(c))}">
           <option value="" selected disabled>⇄</option>${moveOptions(m.group_no || null)}
           <option value="remove">✕ Quitar del core</option></select>` : ''}
       </div>`;
@@ -2147,11 +2147,11 @@
         const s = sByUser[c.user_id] || {}, p = pById[c.user_id], r = ROLES[c.role];
         return `<div class="roster-row" draggable="true" data-char="${esc(c.id)}" style="--cls:${classColor(c.class)}">
           <div class="rr-info">
-            <div><span class="role-ico">${r.icon}</span> <span class="cls">${esc(c.name)}</span>
+            <div><span class="role-ico">${r.icon}</span> <span class="cls">${esc(fullName(c))}</span>
               <span class="muted small">${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''}</span>${c.is_main ? ' <span class="muted small">★</span>' : ''}</div>
             <div class="muted small">${esc(p ? p.display_name : '')} · ⭐ ${esc(s.score ?? 0)} · ${s.asistencia_pct == null ? 'sin asistencia' : s.asistencia_pct + '% asist.'}</div>
           </div>
-          <select class="add-sel" data-char="${esc(c.id)}" aria-label="Agregar a ${esc(c.name)}">
+          <select class="add-sel" data-char="${esc(c.id)}" aria-label="Agregar a ${esc(fullName(c))}">
             <option value="" selected disabled>+ Agregar</option>${addOptions}</select>
         </div>`;
       }).join('') : '<div class="empty">No hay jugadores con esos filtros.</div>';
@@ -2338,7 +2338,7 @@
     const myChars = chars.filter((c) => c.user_id === S.uid).sort((a, b) => (b.is_main - a.is_main) || a.name.localeCompare(b.name));
     const myMain = mainByUser[S.uid];
     const mySt = sBy[S.uid] || {};
-    const nameHtml = (c) => (c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span>` : '');
+    const nameHtml = (c) => (c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span>` : '');
 
     // --- Próxima raid ---
     let nextHtml;
@@ -2368,7 +2368,7 @@
           ${myChars.length ? `
             <div class="quick-signup">
               <select id="su-char" aria-label="Personaje">${myChars.map((c) =>
-                `<option value="${esc(c.id)}" ${(mine ? mine.character_id === c.id : c.is_main) ? 'selected' : ''}>${esc(c.name)} ${ROLES[c.role].icon}</option>`).join('')}</select>
+                `<option value="${esc(c.id)}" ${(mine ? mine.character_id === c.id : c.is_main) ? 'selected' : ''}>${esc(fullName(c))} ${ROLES[c.role].icon}</option>`).join('')}</select>
               ${Object.entries(SIGNUP_STATUS).map(([k, s]) => `<button class="btn su-${k}${mine && mine.status === k ? ' active' : ''}"
                 data-action="signup" data-status="${k}" data-id="${esc(next.id)}">${s.icon} ${s.label}</button>`).join('')}
             </div>`
@@ -2576,7 +2576,7 @@
     const r = reqOf(c);
     const check = (group, item, on) => `<label class="req-check"><input type="checkbox" name="${group}" value="${item.id}" ${on ? 'checked' : ''}> ${esc(item.label)}</label>`;
     openModal(`
-      <h2>🗝️ Requisitos de ${esc(c.name)}</h2>
+      <h2>🗝️ Requisitos de ${esc(fullName(c))}</h2>
       <h3 class="req-h">Sintonías</h3>
       <div class="req-grid">${REQ_ATTUNE.map((a) => check('attune', a, r.attune.includes(a.id))).join('')}</div>
       <h3 class="req-h">Llaves y objetos</h3>
@@ -2612,7 +2612,7 @@
           ${REQ_RESIST.map((x) => `<th title="Resistencia a ${x.label}">${x.icon}</th>`).join('')}
         </tr></thead>
         <tbody>${memberChars.map((c) => { const r = reqOf(c); return `<tr>
-          <td><span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span></td>
+          <td><span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span></td>
           ${REQ_ATTUNE.map((a) => `<td class="c">${r.attune.includes(a.id) ? yes : no}</td>`).join('')}
           ${REQ_KEYS.map((k) => `<td class="c">${r.keys.includes(k.id) ? yes : no}</td>`).join('')}
           ${REQ_RESIST.map((x) => `<td class="c">${r.resist[x.id] || '<span class="muted">·</span>'}</td>`).join('')}
@@ -2670,7 +2670,7 @@
             ${rows.map(({ p, m, s }) => `<tr>
               <td class="muted">${rank[p.id] <= 3 && (s.score || 0) > 0 ? ['🥇', '🥈', '🥉'][rank[p.id] - 1] : rank[p.id]}</td>
               <td><a class="player-cell" href="#/perfil/${esc(p.id)}">${avatarHtml(p)}<span>${esc(p.display_name)}</span></a></td>
-              <td>${m ? `<span class="cls" style="--cls:${classColor(m.class)}">${esc(m.name)}</span> <span class="muted small">${esc(m.class)}</span>` : '<span class="muted">—</span>'}</td>
+              <td>${m ? `<span class="cls" style="--cls:${classColor(m.class)}">${esc(fullName(m))}</span> <span class="muted small">${esc(m.class)}</span>` : '<span class="muted">—</span>'}</td>
               <td>${m ? `${ROLES[m.role].icon} ${ROLES[m.role].label}` : '<span class="muted">—</span>'}</td>
               <td class="num"><b class="${(s.score || 0) < 0 ? 'neg' : 'gold'}">${esc(s.score ?? 0)}</b></td>
               ${dkpOn() ? `<td class="num">${esc(s.dkp ?? s.score ?? 0)}</td>` : ''}
@@ -3263,7 +3263,7 @@
           const rows = all.map((a) => {
             const r = a.raid || raid || {}, d = r.starts_at ? new Date(r.starts_at) : null;
             return [d ? ymd(d) : '', d ? hm(d) : '', r.title || '', r.instance || '', (pBy[a.user_id] || {}).display_name || '',
-              (main[a.user_id] || {}).name || '', ATT_STATUS[a.status].label, ATT_STATUS[a.status].pts];
+              fullName(main[a.user_id]), ATT_STATUS[a.status].label, ATT_STATUS[a.status].pts];
           }).sort((x, y) => (y[0] + y[1]).localeCompare(x[0] + x[1]) || x[4].localeCompare(y[4]));
           const name = action === 'csv-raid' ? `asistencia-${(raid && ymd(new Date(raid.starts_at))) || ''}-${norm(raid ? raid.title : '').replace(/[^a-z0-9]+/g, '-')}.csv`
             : `asistencia-${fileDate()}.csv`;
