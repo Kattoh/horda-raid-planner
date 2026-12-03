@@ -561,6 +561,14 @@
         const c = d.characters.find((x) => x.id === characterId);
         if (c) { c.bis_spec = spec; save(); }
       },
+      async itemTooltip(id) {
+        await new Promise((r) => setTimeout(r, 300));
+        return { id, name: null, quality: null, level: 'Nivel de objeto 63', lines: [
+          { l: 'Se liga al recogerlo' }, { l: 'Cabeza', r: 'Placas' }, { l: '565 de armadura' },
+          { l: '+18 Fuerza' }, { l: '+15 Aguante' }, { l: 'Durabilidad 100 / 100' }, { l: 'Requiere nivel 60' },
+          { l: 'Equipar: Mejora tu probabilidad de conseguir un golpe crítico un 2%.', c: '#1eff00' },
+          { l: '"Ficha de ejemplo del modo demo."', c: '#ffd100' }] };
+      },
       async wowtbcList(slug) {
         const DEMO_ICONS = { head: 'inv_helmet_03', neck: 'inv_jewelry_necklace_07', shoulder: 'inv_shoulder_02', back: 'inv_misc_cape_02',
           chest: 'inv_chest_plate06', wrist: 'inv_bracer_07', hands: 'inv_gauntlets_04', waist: 'inv_belt_03', legs: 'inv_pants_04',
@@ -789,6 +797,11 @@
         if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
       },
       async setBisSpec(characterId, spec) { must(await sb.from('characters').update({ bis_spec: spec }).eq('id', characterId).select('id')); },
+      async itemTooltip(id) {
+        const { data, error } = await sb.functions.invoke('armory', { body: { tooltip: id, region: CFG.REGION || 'us' } });
+        if (error) throw new Error('No se pudo cargar la ficha del ítem.');
+        return data;
+      },
       async wowtbcList(slug) {
         const { data, error } = await sb.functions.invoke('armory', { body: { wowtbc: slug } });
         if (error) throw new Error('No se pudo conectar con wowtbc.gg.');
@@ -1758,6 +1771,7 @@
   const itemIconHtml = (x) => (x.item_icon ? `<img class="item-icon" src="${esc(x.item_icon)}" alt="" decoding="async" referrerpolicy="no-referrer"
     style="--q:${QUALITY_COLOR[x.item_quality] || 'var(--border)'}" onerror="this.remove()">` : '');
   const lootItemLink = (x) => `<a class="item-link" href="${wowheadUrl(x.item_id)}" target="_blank" rel="noopener"
+    data-item="${esc(x.item_id)}" data-name="${esc(x.item_name)}" data-q="${esc(x.item_quality || '')}"
     style="color:${QUALITY_COLOR[x.item_quality] || 'var(--gold-2)'}">${itemIconHtml(x)}[${esc(x.item_name)}]</a>`;
 
   function lootWinnerHtml(x, cById, pById) {
@@ -4081,6 +4095,121 @@ ${SITE_URL()}#/raid/${id}`);
     const open = $('#nav').classList.toggle('open');
     $('#menuBtn').setAttribute('aria-expanded', String(open));
   });
+
+  // =================================================================
+  //  TOOLTIP DE ÍTEMS (ficha oficial de Blizzard, en español)
+  //  Mouse: aparece al pasar por encima. Celular: el primer toque
+  //  muestra la ficha y el segundo abre el ítem en Wowhead.
+  // =================================================================
+  const TIP_KEY = 'raidplanner_tips_v1';
+  const tipMem = {};
+  const tipPending = {};
+  const touchOnly = () => window.matchMedia('(hover: none)').matches;
+
+  function tipCacheGet(id) {
+    if (tipMem[id]) return tipMem[id];
+    try {
+      const x = (JSON.parse(localStorage.getItem(TIP_KEY) || '{}'))[id];
+      if (x && Date.now() - x.at < 7 * 86400000) return (tipMem[id] = x.data);
+    } catch (_) { /* sin almacenamiento */ }
+    return null;
+  }
+  function tipCacheSet(id, data) {
+    tipMem[id] = data;
+    try {
+      const all = JSON.parse(localStorage.getItem(TIP_KEY) || '{}');
+      all[id] = { at: Date.now(), data };
+      const keys = Object.keys(all);
+      if (keys.length > 400) keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - 400).forEach((k) => delete all[k]);
+      localStorage.setItem(TIP_KEY, JSON.stringify(all));
+    } catch (_) { /* sin almacenamiento */ }
+  }
+  function getTooltip(id) {
+    const c = tipCacheGet(id);
+    if (c) return Promise.resolve(c);
+    if (!tipPending[id]) {
+      tipPending[id] = api.itemTooltip(id)
+        .then((d) => { if (!d.error || d.status === 404) tipCacheSet(id, d); return d; })
+        .catch((e) => ({ id, error: errMsg(e) }))
+        .finally(() => { delete tipPending[id]; });
+    }
+    return tipPending[id];
+  }
+
+  let tipEl = null, tipFor = null, tipTimer = null, tipPos = [0, 0];
+  function tipHtml(d, a) {
+    const icon = a.querySelector('img') ? a.querySelector('img').src : '';
+    const color = QUALITY_COLOR[d.quality || a.dataset.q] || '#ffffff';
+    return `<div class="tt-head">${icon ? `<img src="${esc(icon)}" alt="" class="tt-icon">` : ''}
+        <div class="tt-name" style="color:${color}">${esc(d.name || a.dataset.name || 'Ítem')}</div></div>
+      ${d.level ? `<div class="tt-line tt-level">${esc(d.level)}</div>` : ''}
+      ${(d.lines || []).map((x) => (x.l === '' ? '<div class="tt-gap"></div>'
+        : `<div class="tt-line"${x.c ? ` style="color:${esc(x.c)}"` : ''}><span>${esc(x.l)}</span>${x.r ? `<span class="tt-r">${esc(x.r)}</span>` : ''}</div>`)).join('')}
+      ${d.error ? `<div class="tt-line tt-muted">${esc(d.error)}</div>` : ''}
+      <div class="tt-foot">#${esc(d.id || a.dataset.item)} · ${touchOnly() ? 'toca otra vez para abrir en Wowhead' : 'clic para abrir en Wowhead'}</div>`;
+  }
+  function placeTip() {
+    if (!tipEl || tipEl.hidden) return;
+    const [x, y] = tipPos, w = tipEl.offsetWidth, h = tipEl.offsetHeight, m = 8;
+    let left = x + 16, top = y + 16;
+    if (left + w > innerWidth - m) left = Math.max(m, x - w - 16);
+    if (top + h > innerHeight - m) top = Math.max(m, y - h - 16);
+    tipEl.style.left = left + 'px';
+    tipEl.style.top = top + 'px';
+  }
+  async function showTip(a) {
+    const id = parseInt(a.dataset.item, 10);
+    if (!id) return;
+    tipFor = a;
+    if (!tipEl) {
+      tipEl = document.createElement('div');
+      tipEl.className = 'item-tip';
+      tipEl.setAttribute('role', 'tooltip');
+      document.body.appendChild(tipEl);
+    }
+    const cached = tipCacheGet(id);
+    tipEl.innerHTML = tipHtml(cached || { id, lines: [{ l: 'Cargando ficha…', c: '#9d9d9d' }] }, a);
+    tipEl.hidden = false;
+    placeTip();
+    if (cached) return;
+    const d = await getTooltip(id);
+    if (tipFor === a) { tipEl.innerHTML = tipHtml(d, a); placeTip(); }
+  }
+  function hideTip() {
+    tipFor = null;
+    clearTimeout(tipTimer);
+    if (tipEl) tipEl.hidden = true;
+  }
+  document.addEventListener('mouseover', (e) => {
+    if (touchOnly()) return;
+    const a = e.target.closest('.item-link[data-item]');
+    if (!a || a === tipFor) return;
+    tipPos = [e.clientX, e.clientY];
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => showTip(a), 120);
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!tipFor && !tipTimer) return;
+    tipPos = [e.clientX, e.clientY];
+    placeTip();
+  });
+  document.addEventListener('mouseout', (e) => {
+    const a = e.target.closest('.item-link[data-item]');
+    if (a && !a.contains(e.relatedTarget)) { hideTip(); tipTimer = null; }
+  });
+  document.addEventListener('click', (e) => {
+    if (!touchOnly()) return;
+    const a = e.target.closest('.item-link[data-item]');
+    if (!a) { hideTip(); return; }
+    if (tipFor !== a) {
+      e.preventDefault();
+      const r = a.getBoundingClientRect();
+      tipPos = [Math.min(r.left, innerWidth - 300), r.bottom];
+      showTip(a);
+    }
+  }, true);
+  window.addEventListener('scroll', hideTip, { passive: true });
+  window.addEventListener('hashchange', hideTip);
 
   // App instalable: el service worker guarda la web para abrirla rápido (siempre busca la versión nueva primero)
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

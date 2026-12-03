@@ -134,10 +134,65 @@ async function wowtbcList(slug: string) {
   return data;
 }
 
+// ---------------------------------------------------------------------
+//  Tooltip: convierte la "vista previa" del ítem de Blizzard en líneas
+//  { l: texto izquierda, r: texto derecha, c: color } listas para mostrar.
+//  Se guarda 1 día en memoria.
+// ---------------------------------------------------------------------
+const tooltipCache = new Map<string, { at: number; data: unknown }>();
+const rgb = (c: any) => (c && typeof c.r === "number" ? `rgb(${c.r},${c.g},${c.b})` : null);
+
+async function itemTooltip(id: number, region: string) {
+  if (!(id > 0)) return { error: "ID de ítem inválido." };
+  const key = `${region}:${id}`;
+  const hit = tooltipCache.get(key);
+  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return hit.data;
+  const token = await getToken();
+  const item = await getJson(`https://${region}.api.blizzard.com/data/wow/item/${id}?namespace=static-forever-${region}&locale=es_MX`, token);
+  if (item._status) return { id, error: "Blizzard no tiene la ficha de este ítem.", status: item._status };
+  const p = item.preview_item ?? {};
+  const lines: { l: string; r?: string; c?: string }[] = [];
+  const add = (l?: string | null, c?: string | null, r?: string | null) => { if (l) lines.push({ l, ...(r ? { r } : {}), ...(c ? { c } : {}) }); };
+  const ds = (x: any) => x?.display_string ?? x?.display?.display_string ?? null;
+
+  add(p.binding?.name);
+  add(p.unique_equipped);
+  if (p.inventory_type?.name && p.inventory_type?.type !== "NON_EQUIP") {
+    lines.push({ l: p.inventory_type.name, ...(p.is_subclass_hidden ? {} : { r: p.item_subclass?.name ?? "" }) });
+  } else if (p.item_subclass?.name && !p.is_subclass_hidden) add(p.item_subclass.name);
+  if (p.weapon) {
+    add(ds(p.weapon.damage), null, ds(p.weapon.attack_speed));
+    add(ds(p.weapon.dps));
+  }
+  add(ds(p.armor), rgb(p.armor?.display?.color));
+  add(p.shield_block?.display?.display_string ?? null);
+  for (const st of p.stats ?? []) add(ds(st), st.is_equip_bonus ? "#1eff00" : rgb(st.display?.color));
+  for (const r of p.resistances ?? []) add(ds(r));
+  add(ds(p.durability));
+  add(p.requirements?.playable_classes?.display_string ?? null);
+  add(p.requirements?.level?.display_string ?? null);
+  add(p.requirements?.skill?.display_string ?? null, "#ff2020");
+  add(p.requirements?.reputation?.display_string ?? null);
+  for (const sp of p.spells ?? []) add(sp.description, rgb(sp.display_color) ?? "#1eff00");
+  if (p.set) {
+    lines.push({ l: "" });
+    add(p.set.display_string, "#ffd100");
+    for (const it of p.set.items ?? []) add("  " + (it.item?.name ?? ""), it.is_equipped ? "#ffff98" : "#888");
+    for (const ef of p.set.effects ?? []) add(ef.display_string, ef.is_active ? "#1eff00" : "#888");
+  }
+  if (p.description) add(`"${p.description}"`, "#ffd100");
+  const sp = p.sell_price?.display_strings;
+  if (sp) add(`${sp.header ?? "Precio de venta:"} ${sp.gold ?? 0} o ${sp.silver ?? 0} p ${sp.copper ?? 0} c`, "#ffffff");
+
+  const data = { id, name: item.name ?? p.name ?? null, quality: item.quality?.type ?? null, level: p.level?.display_string ?? null, lines };
+  tooltipCache.set(key, { at: Date.now(), data });
+  return data;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { name, surname, region: reg, itemId, sync, wowtbc } = await req.json();
+    const { name, surname, region: reg, itemId, sync, wowtbc, tooltip } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
 
     if (sync) return json(await syncAll(region));
@@ -154,6 +209,9 @@ Deno.serve(async (req) => {
       const icon = Array.isArray(media.assets) ? (media.assets.find((x: any) => x.key === "icon") || {}).value ?? null : null;
       return json({ id, name: item.name ?? null, quality: item.quality?.type ?? null, inventory_type: item.inventory_type?.type ?? null, icon });
     }
+
+    // Ficha del ítem para el tooltip de la web (como en el juego, en español)
+    if (tooltip) return json(await itemTooltip(parseInt(String(tooltip), 10), region));
 
     // Listas BiS de Warcraft Forever publicadas en wowtbc.gg (por especialización)
     if (wowtbc) return json(await wowtbcList(String(wowtbc)));

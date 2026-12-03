@@ -486,3 +486,17 @@ label.av-cell:has(input:checked)::after { content: '✓'; }
 .item-icon { width: 20px; height: 20px; border-radius: 4px; border: 1px solid var(--q); vertical-align: -5px; margin-right: 5px; background: var(--bg-2); }
 .bis-table .item-icon { width: 30px; height: 30px; vertical-align: -10px; margin-right: 7px; }
 .item-link { white-space: normal; }
+
+/* ===== Tooltip de ítems (estilo del juego) ===== */
+.item-tip { position: fixed; z-index: 300; width: max-content; max-width: min(330px, calc(100vw - 16px)); background: rgba(8, 10, 26, .97);
+  border: 1px solid #6b6b8f; border-radius: 6px; padding: 8px 11px; font-size: .82rem; line-height: 1.4; color: #fff;
+  box-shadow: 0 8px 28px rgba(0,0,0,.6); pointer-events: none; font-family: Inter, system-ui, sans-serif; }
+.tt-head { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.tt-icon { width: 34px; height: 34px; border-radius: 5px; border: 1px solid #555; flex: none; }
+.tt-name { font-weight: 600; font-size: .95rem; line-height: 1.25; }
+.tt-line { display: flex; justify-content: space-between; gap: 16px; }
+.tt-line .tt-r { white-space: nowrap; }
+.tt-level { color: #ffd100; }
+.tt-muted { color: #9d9d9d; }
+.tt-gap { height: 6px; }
+.tt-foot { margin-top: 6px; padding-top: 5px; border-top: 1px solid rgba(255,255,255,.12); color: #8a8aa8; font-size: .72rem; }
