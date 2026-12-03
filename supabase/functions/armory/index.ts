@@ -558,6 +558,42 @@ async function icsFeed(rawToken: string) {
 }
 
 // ---------------------------------------------------------------------
+//  Diario de mazmorras de Blizzard: los jefes de cada raid (en español e
+//  inglés) y qué ítems suelta cada uno. Sirve para marcar solos los jefes
+//  derrotados al cargar el botín. Se guarda 12 horas en memoria.
+// ---------------------------------------------------------------------
+let journalCache: { at: number; data: unknown } | null = null;
+async function journalRaids(region: string) {
+  if (journalCache && Date.now() - journalCache.at < 12 * 3600 * 1000) return journalCache.data;
+  const token = await getToken();
+  const ns = `namespace=static-forever-${region}`;
+  const base = `https://${region}.api.blizzard.com/data/wow`;
+  const idx = await getJson(`${base}/journal-instance/index?${ns}`, token);
+  if (idx._status) return { error: `Blizzard no tiene el diario de mazmorras de Forever (${idx._status}).`, status: idx._status };
+  const all: any[] = idx.instances ?? [];
+  const pool = async <T, R>(items: T[], n: number, fn: (x: T) => Promise<R>) => {
+    const out: R[] = []; const q = items.map((x, i) => [x, i] as const);
+    await Promise.all(Array.from({ length: n }, async () => { while (q.length) { const [x, i] = q.shift()!; out[i] = await fn(x); } }));
+    return out;
+  };
+  const insts = await pool(all, 6, (x: any) => getJson(`${base}/journal-instance/${x.id}?${ns}`, token));
+  const raids = insts.filter((x: any) => !x._status && x.category?.type === "RAID");
+  const data = {
+    total_instances: all.length,
+    raids: await pool(raids, 3, async (r: any) => ({
+      id: r.id, name: pickNames(r.name),
+      encounters: await pool(r.encounters ?? [], 4, async (e: any) => {
+        const enc = await getJson(`${base}/journal-encounter/${e.id}?${ns}`, token);
+        return { id: e.id, name: pickNames(enc._status ? e.name : enc.name),
+          items: enc._status ? [] : (enc.items ?? []).map((it: any) => it.item?.id).filter(Boolean) };
+      }),
+    })),
+  };
+  journalCache = { at: Date.now(), data };
+  return data;
+}
+
+// ---------------------------------------------------------------------
 //  Tooltip: convierte la "vista previa" del ítem de Blizzard en líneas
 //  { l: texto izquierda, r: texto derecha, c: color } listas para mostrar.
 //  Se guarda 1 día en memoria.
@@ -630,7 +666,7 @@ Deno.serve(async (req) => {
     }
   }
   try {
-    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names, push_key, push_flush } = await req.json();
+    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names, push_key, push_flush, journal } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
 
     if (sync) return json(await syncAll(region));
@@ -654,6 +690,9 @@ Deno.serve(async (req) => {
 
     // Ficha del ítem para el tooltip de la web (como en el juego, en español)
     if (tooltip) return json(await itemTooltip(parseInt(String(tooltip), 10), region));
+
+    // Jefes de cada raid y qué ítems sueltan (diario de mazmorras de Blizzard)
+    if (journal) return json(await journalRaids(region));
 
     // Nombres de varios ítems en español e inglés
     if (Array.isArray(names)) return json(await itemNames(names, region));
