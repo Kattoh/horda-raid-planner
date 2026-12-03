@@ -119,6 +119,7 @@ create table public.cores (
   id         uuid primary key default gen_random_uuid(),
   name       text not null,
   size       int  not null default 40 check (size in (10,20,40)),
+  instance   text,  -- raid de WoW Forever a la que pertenece el core
   leader_id  uuid references public.profiles(id) on delete set null,
   published  boolean not null default false,
   created_at timestamptz not null default now()

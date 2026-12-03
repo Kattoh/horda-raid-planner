@@ -30,9 +30,15 @@
   const USER_ROLES = { jugador: 'Jugador', lider: 'Raid líder', admin: 'Admin' };
   const PROFESSIONS = ['Alquimia', 'Herrería', 'Encantamiento', 'Ingeniería', 'Herboristería', 'Peletería',
     'Minería', 'Desuello', 'Sastrería', 'Cocina', 'Primeros auxilios', 'Pesca'];
+  // Raids de WoW Forever (tamaño fijo, según Blizzard). Para agregar las de 2027, suma una línea aquí.
+  const FOREVER_RAIDS = [
+    { id: 'tumulo', name: 'Las Cavernas del Túmulo', en: 'Barrow Deeps',  size: 10, icon: '🪦' },
+    { id: 'hyjal',  name: 'Cima Hyjal',              en: 'Hyjal Summit',  size: 20, icon: '🌳' },
+    { id: 'ony',    name: 'Guarida de Onyxia',       en: "Onyxia's Lair", size: 40, icon: '🐉', attune: 'ony' },
+  ];
+  const raidByName = (name) => FOREVER_RAIDS.find((x) => norm(x.name) === norm(name) || norm(x.en) === norm(name)) || null;
   // Lista sugerida de instancias (se puede escribir cualquier otra)
-  const INSTANCES = ['Núcleo de Magma', 'Guarida de Onyxia', 'Guarida Alanegra', "Zul'Gurub",
-    "Ruinas de Ahn'Qiraj", "Templo de Ahn'Qiraj", 'Naxxramas'];
+  const INSTANCES = FOREVER_RAIDS.map((x) => x.name);
   const RAID_STATUS = {
     programada: { label: 'Programada', icon: '📅' },
     completada: { label: 'Completada', icon: '✅' },
@@ -65,11 +71,9 @@
   }
 
   // Requisitos por personaje (si en WoW Forever cambian, se editan aquí)
+  // En WoW Forever solo Onyxia pide sintonía (Cavernas del Túmulo y Cima Hyjal no piden nada)
   const REQ_ATTUNE = [
-    { id: 'mc',   short: 'MC',   label: 'Sintonía: Núcleo de Magma',         instance: 'nucleo de magma' },
     { id: 'ony',  short: 'Ony',  label: 'Amuleto de Llamadragón (Onyxia)',    instance: 'onyxia' },
-    { id: 'bwl',  short: 'BWL',  label: 'Sintonía: Guarida Alanegra',         instance: 'alanegra' },
-    { id: 'naxx', short: 'Naxx', label: 'Sintonía: Naxxramas',                instance: 'naxxramas' },
   ];
   const REQ_KEYS = [
     { id: 'aqual',  short: 'Agua', label: 'Quintaesencia acuática (invocar a Domo)' },
@@ -215,17 +219,17 @@
 
   // Raids, inscripciones y un core de ejemplo (Fase 3)
   function demoRaidSeed(characters) {
-    const core = { id: 'core1', name: 'Core Principal', size: 40, leader_id: 'u2', published: false };
+    const core = { id: 'core1', name: 'Core Onyxia', size: 40, instance: 'Guarida de Onyxia', leader_id: 'u2', published: false };
     const core_members = characters.filter((c) => c.is_main)
       .map((c, i) => ({ core_id: 'core1', character_id: c.id, group_no: Math.floor(i / 5) + 1 }));
     const at = (days, h) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.toISOString(); };
     const mainOf = (uid) => (characters.find((c) => c.user_id === uid && c.is_main) || {}).id || null;
     const raids = [
-      { id: 'r1', title: 'Núcleo de Magma semanal', instance: 'Núcleo de Magma', core_id: 'core1', starts_at: at(2, 21),
-        duration_min: 180, status: 'programada', notes: 'Llevar pociones de resistencia al fuego.', created_by: 'u2' },
-      { id: 'r2', title: 'Onyxia', instance: 'Guarida de Onyxia', core_id: 'core1', starts_at: at(5, 20),
-        duration_min: 90, status: 'programada', notes: '', created_by: 'u2' },
-      { id: 'r3', title: "Zul'Gurub", instance: "Zul'Gurub", core_id: null, starts_at: at(-4, 21),
+      { id: 'r1', title: 'Onyxia semanal', instance: 'Guarida de Onyxia', core_id: 'core1', starts_at: at(2, 21),
+        duration_min: 120, status: 'programada', notes: 'Llevar pociones de resistencia al fuego. Todos con el Amuleto de Llamadragón.', created_by: 'u2' },
+      { id: 'r2', title: 'Cima Hyjal', instance: 'Cima Hyjal', core_id: null, starts_at: at(5, 20),
+        duration_min: 150, status: 'programada', notes: '', created_by: 'u2' },
+      { id: 'r3', title: 'Las Cavernas del Túmulo', instance: 'Las Cavernas del Túmulo', core_id: null, starts_at: at(-4, 21),
         duration_min: 150, status: 'completada', notes: '', created_by: 'u1' },
     ];
     const now = new Date().toISOString();
@@ -1304,26 +1308,36 @@
     const leader = isLeader();
     const visible = leader ? cores : cores.filter((c) => c.published);
     const cById = byId(chars), pById = byId(profiles);
+    const card = (c) => {
+      const mem = all.filter((m) => m.core_id === c.id);
+      const inGroups = mem.filter((m) => m.group_no);
+      const lead = pById[c.leader_id];
+      return `<a class="core-card" href="#/core/${esc(c.id)}">
+        <div class="core-card-top"><h3>${esc(c.name)}</h3>
+          ${c.published ? '<span class="badge st-completada">📢 Publicado</span>' : '<span class="badge">🔒 Oculto</span>'}</div>
+        <div class="muted small">Core de ${c.size} · Líder: ${esc(lead ? lead.display_name : '—')}</div>
+        <div class="core-card-stats"><b>${inGroups.length}/${c.size}</b> en grupos · ${mem.length - inGroups.length} suplentes</div>
+        <div class="role-counts small">${compHtml(composition(inGroups, cById))}</div>
+      </a>`;
+    };
+    // Una sección por cada raid de Forever, y "Otros" para cores sin raid o de otra instancia
+    const sections = FOREVER_RAIDS.map((raid) => ({ raid, list: visible.filter((c) => raidByName(c.instance) === raid) }));
+    const others = visible.filter((c) => !raidByName(c.instance));
     $('#view').innerHTML = `
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Cores (${visible.length})</h2>
-          ${leader ? `<button class="btn primary" data-action="new-core">+ Nuevo core</button>` : ''}
-        </div>
-        ${visible.length ? `<div class="grid cards">${visible.map((c) => {
-          const mem = all.filter((m) => m.core_id === c.id);
-          const inGroups = mem.filter((m) => m.group_no);
-          const lead = pById[c.leader_id];
-          return `<a class="core-card" href="#/core/${esc(c.id)}">
-            <div class="core-card-top"><h3>${esc(c.name)}</h3>
-              ${c.published ? '<span class="badge st-completada">📢 Publicado</span>' : '<span class="badge">🔒 Oculto</span>'}</div>
-            <div class="muted small">Core de ${c.size} · Líder: ${esc(lead ? lead.display_name : '—')}</div>
-            <div class="core-card-stats"><b>${inGroups.length}/${c.size}</b> en grupos · ${mem.length - inGroups.length} suplentes</div>
-            <div class="role-counts small">${compHtml(composition(inGroups, cById))}</div>
-          </a>`;
-        }).join('')}</div>`
-        : `<div class="empty">${leader ? 'Todavía no hay cores. Crea el primero con “+ Nuevo core”.' : 'Todavía no hay cores publicados.'}</div>`}
-      </div>`;
+      <h1>Cores</h1>
+      ${sections.map(({ raid, list }) => `
+        <div class="panel">
+          <div class="panel-head">
+            <div><h2 style="margin:0">${raid.icon} ${esc(raid.name)}</h2>
+              <span class="muted small">${raid.size} jugadores · ${raid.size / 5} grupos${raid.attune ? ' · requiere Amuleto de Llamadragón' : ''}</span></div>
+            ${leader ? `<button class="btn small primary" data-action="new-core" data-raid="${raid.id}">+ Core para ${esc(raid.name)}</button>` : ''}
+          </div>
+          ${list.length ? `<div class="grid cards">${list.map(card).join('')}</div>`
+            : `<div class="empty small">${leader ? 'Sin cores todavía.' : 'Sin cores publicados.'}</div>`}
+        </div>`).join('')}
+      ${others.length ? `<div class="panel"><div class="panel-head"><h2>Otros cores</h2></div>
+        <p class="muted small" style="margin-top:0">Cores sin raid asignada. Edítalos para asociarlos a una raid de Forever.</p>
+        <div class="grid cards">${others.map(card).join('')}</div></div>` : ''}`;
   }
 
   // Estado del editor de core (se mantiene entre actualizaciones en tiempo real)
@@ -1397,7 +1411,7 @@
         <div class="panel-head">
           <div>
             <h1 style="margin-bottom:4px">${esc(core.name)}</h1>
-            <span class="muted small">Core de ${core.size} · Líder: ${esc(lead ? lead.display_name : '—')}</span>
+            <span class="muted small">${raidByName(core.instance) ? `${raidByName(core.instance).icon} ${esc(core.instance)} · ` : ''}Core de ${core.size} · Líder: ${esc(lead ? lead.display_name : '—')}</span>
             ${core.published ? '<span class="badge st-completada">📢 Publicado</span>' : '<span class="badge">🔒 Oculto</span>'}
           </div>
           ${leader ? `<div class="btn-row">
@@ -1573,17 +1587,23 @@
       b.addEventListener('click', () => { $('#a-pts').value = b.dataset.pts; $('#a-reason').focus(); }));
   }
 
-  async function openCoreForm(id) {
+  async function openCoreForm(id, raidId) {
     const profiles = await api.listProfiles();
     const leaders = profiles.filter((p) => p.role === 'lider' || p.role === 'admin');
-    let c = { name: '', size: 40, leader_id: S.uid };
+    const preset = FOREVER_RAIDS.find((x) => x.id === raidId);
+    let c = { name: '', size: preset ? preset.size : 40, instance: preset ? preset.name : FOREVER_RAIDS[0].name, leader_id: S.uid };
     if (id) {
       c = await api.getCore(id);
       if (!c) return toast('Core no encontrado', 'error');
     }
+    const current = raidByName(c.instance);
     openModal(`
       <h2>${id ? 'Editar core' : 'Nuevo core'}</h2>
       <div class="form-grid">
+        <div class="field full"><label for="c-raid">Raid</label>
+          <select id="c-raid" name="raid">${FOREVER_RAIDS.map((x) =>
+            `<option value="${x.id}" ${current === x ? 'selected' : ''}>${x.icon} ${esc(x.name)} (${x.size})</option>`).join('')}
+            <option value="" ${current ? '' : 'selected'}>Otra / sin raid</option></select></div>
         <div class="field full"><label for="c-name">Nombre</label>
           <input id="c-name" name="name" maxlength="40" required placeholder="Ej: Core Principal" value="${esc(c.name)}"></div>
         <div class="field"><label for="c-size">Tamaño</label>
@@ -1600,12 +1620,24 @@
     async (fd) => {
       const name = String(fd.get('name') || '').trim();
       if (!name) { $('#formError').textContent = 'Escribe un nombre para el core.'; return false; }
-      const data = { name, size: parseInt(fd.get('size'), 10), leader_id: fd.get('leader_id') || null };
+      const raid = FOREVER_RAIDS.find((x) => x.id === fd.get('raid'));
+      const data = { name, size: raid ? raid.size : parseInt(fd.get('size'), 10), instance: raid ? raid.name : null,
+        leader_id: fd.get('leader_id') || null };
       if (id) data.id = id;
       const savedId = await api.saveCore(data);
       toast(id ? 'Core actualizado' : 'Core creado', 'ok');
       if (location.hash === '#/core/' + savedId) route(); else location.hash = '#/core/' + savedId;
     });
+    // Las raids de Forever tienen tamaño fijo: se ajusta solo
+    const raidSel = $('#c-raid'), sizeSel = $('#c-size');
+    const sync = () => {
+      const raid = FOREVER_RAIDS.find((x) => x.id === raidSel.value);
+      if (raid) sizeSel.value = String(raid.size);
+      sizeSel.disabled = !!raid;
+      if (!id && raid && !$('#c-name').value) $('#c-name').placeholder = `Ej: Core ${raid.name}`;
+    };
+    raidSel.addEventListener('change', sync);
+    sync();
   }
 
   // ---------- Inicio: dashboard ----------
@@ -2233,7 +2265,7 @@
       <h2>${id ? 'Editar raid' : 'Programar raid'}</h2>
       <div class="form-grid">
         <div class="field full"><label for="r-title">Título</label>
-          <input id="r-title" name="title" maxlength="60" required placeholder="Ej: Núcleo de Magma semanal" value="${esc(r.title)}"></div>
+          <input id="r-title" name="title" maxlength="60" required placeholder="Ej: Onyxia semanal" value="${esc(r.title)}"></div>
         <div class="field full"><label for="r-inst">Instancia</label>
           <input id="r-inst" name="instance" maxlength="60" list="instances" placeholder="Elige o escribe" value="${esc(r.instance || '')}">
           <datalist id="instances">${INSTANCES.map((i) => `<option value="${esc(i)}">`).join('')}</datalist></div>
@@ -2246,7 +2278,7 @@
             `<option value="${n}" ${n === r.duration_min ? 'selected' : ''}>${fmtDuration(n)}</option>`).join('')}</select></div>
         <div class="field"><label for="r-core">Core</label>
           <select id="r-core" name="core_id"><option value="">Abierta a todos</option>
-            ${cores.map((c) => `<option value="${esc(c.id)}" ${c.id === r.core_id ? 'selected' : ''}>${esc(c.name)} (${c.size})</option>`).join('')}
+            ${cores.map((c) => `<option value="${esc(c.id)}" data-inst="${esc(c.instance || '')}" ${c.id === r.core_id ? 'selected' : ''}>${esc(c.name)} (${c.size}${c.instance ? ' · ' + esc(c.instance) : ''})</option>`).join('')}
           </select></div>
         <div class="field full"><label for="r-notes">Notas (opcional)</label>
           <textarea id="r-notes" name="notes" rows="3" maxlength="500" placeholder="Consumibles, punto de encuentro, etc.">${esc(r.notes || '')}</textarea></div>
@@ -2293,6 +2325,18 @@
       toast(id ? 'Raid actualizada' : times > 1 ? `Se programaron ${times} raids (una por semana)` : 'Raid programada', 'ok');
       if (location.hash === '#/raid/' + savedId) route(); else location.hash = '#/raid/' + savedId;
     });
+    // Al elegir una raid de Forever se sugiere su core (si hay uno de esa raid)
+    const instIn = $('#r-inst'), coreSel = $('#r-core');
+    instIn.addEventListener('change', () => {
+      const raid = raidByName(instIn.value);
+      if (!raid) return;
+      const cur = coreSel.selectedOptions[0];
+      if (cur && cur.value && raidByName(cur.dataset.inst) === raid) return; // ya tiene un core de esa raid
+      const match = [...coreSel.options].find((o) => o.value && raidByName(o.dataset.inst) === raid);
+      coreSel.value = match ? match.value : '';
+      if (!$('#r-title').value) $('#r-title').value = raid.name;
+    });
+
     // Muestra las fechas que se van a crear
     const rep = $('#r-repeat');
     if (rep) {
@@ -2491,7 +2535,7 @@
           route();
           break;
         }
-        case 'new-core':   await openCoreForm(null); break;
+        case 'new-core':   await openCoreForm(null, el.dataset.raid); break;
         case 'edit-core':  await openCoreForm(id); break;
         case 'core-publish': {
           const core = await api.getCore(id);
