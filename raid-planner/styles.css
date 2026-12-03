@@ -387,7 +387,7 @@ code { background: var(--bg-2); border: 1px solid var(--border); border-radius: 
 .coming .icon { font-size: 2.5rem; }
 
 /* ----- Celular ----- */
-@media (max-width: 960px) {
+@media (max-width: 1120px) {
   .topbar { flex-wrap: wrap; padding: 10px 16px; }
   .menu-btn { display: block; }
   .nav { display: none; flex-basis: 100%; flex-direction: column; align-items: stretch; gap: 2px; padding-top: 8px; }
@@ -465,3 +465,19 @@ label.av-cell.on { background: var(--bg-2); border-color: var(--border); }
 label.av-cell:has(input:checked) { background: rgba(212,169,74,.28); border-color: var(--gold); }
 label.av-cell:has(input:checked)::after { content: '✓'; }
 .av-grid .av-slot span { text-transform: none; letter-spacing: 0; }
+
+/* ===== Listas BiS ===== */
+.bis-table td { vertical-align: middle; }
+.bis-slot { white-space: nowrap; font-weight: 600; color: var(--gold); }
+.bis-slot span { display: block; font-weight: 400; }
+.bis-empty td { background: rgba(255,255,255,.015); }
+.bis-pick { min-width: 260px; }
+.bis-pick select { width: 100%; margin-bottom: 6px; }
+.bis-wh { display: flex; gap: 6px; }
+.bis-wh input { flex: 1; min-width: 0; padding: 4px 8px; font-size: .85rem; }
+.badge.src-wowtbc { color: #9be29b; border-color: #2f5a2f; }
+.badge.src-wowhead { color: #ffb36b; border-color: #6b4425; }
+.bis-bar { width: 90px; height: 8px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--border); overflow: hidden; }
+.bis-bar div { height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-2)); }
+#bis-core { width: auto; padding: 4px 8px; font-size: .85rem; }
+@media (max-width: 760px) { .bis-pick { min-width: 200px; } }

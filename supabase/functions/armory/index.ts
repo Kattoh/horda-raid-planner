@@ -90,10 +90,53 @@ async function syncAll(region: string) {
   return { checked: chars.length, updated, unchanged, failed };
 }
 
+// ---------------------------------------------------------------------
+//  wowtbc.gg: listas BiS de Warcraft Forever. Su web no deja leerlas
+//  directo desde el navegador, así que esta función las trae y resume.
+//  Se guardan 6 horas en memoria para no pedirlas a cada rato.
+// ---------------------------------------------------------------------
+const WOWTBC_SLOTS: Record<string, string> = {
+  head: "head", neck: "neck", shoulder: "shoulder", back: "back", chest: "chest", wrist: "wrist", hands: "hands",
+  waist: "waist", legs: "legs", feet: "feet", "finger 1": "finger1", "finger 2": "finger2", "trinket 1": "trinket1",
+  "trinket 2": "trinket2", weapon: "main", "off hand": "off", ranged: "ranged",
+};
+const wowtbcCache = new Map<string, { at: number; data: unknown }>();
+
+async function wowtbcList(slug: string) {
+  if (!/^[a-z-]{3,40}$/.test(slug)) return { error: "Especialización no válida." };
+  const hit = wowtbcCache.get(slug);
+  if (hit && Date.now() - hit.at < 6 * 3600 * 1000) return hit.data;
+  const r = await fetch(`https://wowtbc.gg/page-data/warcraftforever/bis-list/${slug}/page-data.json`, {
+    headers: { "User-Agent": "Mozilla/5.0 (RaidPlanner)" },
+  });
+  if (!r.ok) return { error: `wowtbc.gg no respondió (${r.status}). Inténtalo más tarde.` };
+  const pc = (await r.json())?.result?.pageContext ?? {};
+  const info = new Map<number, any>((pc.gearData ?? []).map((g: any) => [g.id, g]));
+  const phases: { key: string; label: string; slots: Record<string, unknown[]> }[] = [];
+  for (const [key, v] of Object.entries<any>(pc.bisList ?? {})) {
+    if (!v || typeof v !== "object" || !v.gear) continue;
+    const slots: Record<string, unknown[]> = {};
+    for (const [s, items] of Object.entries<any>(v.gear)) {
+      const our = WOWTBC_SLOTS[s];
+      if (!our || !Array.isArray(items)) continue;
+      slots[our] = items.map((it: any) => {
+        const g = info.get(it.id) ?? {};
+        return { id: it.id, name: it.name ?? g.name, bis: !it.alternative, delta: it.delta ?? 0,
+          quality: g.rarity ? String(g.rarity).toUpperCase() : null, ilvl: g.ilvl ?? null,
+          source: g.source ?? null, sourceType: g.source_type ?? null, slot: g.slot ?? null };
+      });
+    }
+    phases.push({ key, label: key, slots });
+  }
+  const data = { spec: slug, phases };
+  wowtbcCache.set(slug, { at: Date.now(), data });
+  return data;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { name, surname, region: reg, itemId, sync } = await req.json();
+    const { name, surname, region: reg, itemId, sync, wowtbc } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
 
     if (sync) return json(await syncAll(region));
@@ -105,8 +148,11 @@ Deno.serve(async (req) => {
       const token = await getToken();
       const item = await getJson(`https://${region}.api.blizzard.com/data/wow/item/${id}?namespace=static-forever-${region}&locale=es_MX`, token);
       if (item._status) return json({ error: `Blizzard no encontró el ítem ${id} (${item._status}).`, status: item._status }, 200);
-      return json({ id, name: item.name ?? null, quality: item.quality?.type ?? null });
+      return json({ id, name: item.name ?? null, quality: item.quality?.type ?? null, inventory_type: item.inventory_type?.type ?? null });
     }
+
+    // Listas BiS de Warcraft Forever publicadas en wowtbc.gg (por especialización)
+    if (wowtbc) return json(await wowtbcList(String(wowtbc)));
 
     if (!name || !surname) return json({ error: "Escribe el nombre y el apellido del personaje." }, 400);
 

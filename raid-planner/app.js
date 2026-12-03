@@ -286,6 +286,7 @@
       { user_id: 'u2', slots: ['3-noche', '5-noche', '6-noche', '6-tarde'], note: '', updated_at: new Date().toISOString() },
       { user_id: 'u3', slots: ['5-noche', '6-noche', '7-tarde'], note: 'Los viernes llego 21:30', updated_at: new Date().toISOString() },
       { user_id: 'u4', slots: ['6-noche', '6-trasnoche', '5-noche'], note: '', updated_at: new Date().toISOString() }];
+    if (!Array.isArray(d.bis)) d.bis = []; // listas BiS
     if (!Array.isArray(d.contacts)) d.contacts = [{ user_id: 'u3', whatsapp: '56911111111' }]; // WhatsApp de ejemplo
     const save =() => { try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (_) { /* sin almacenamiento */ } };
     const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -372,10 +373,10 @@
         return { checked: d.characters.filter((c) => c.armory_synced_at).length, updated: 0, unchanged: 0, failed: 0, demo: true };
       },
       async lookupItem(id) {
-        const known = { 19019: ['Trueno Furioso, espada bendita del Hijo del Viento', 'LEGENDARY'], 18814: ['Gargantilla del Señor del Fuego', 'EPIC'],
-          17076: ['Escudo de Bonereaver', 'EPIC'], 16800: ['Botas de Arcanista', 'EPIC'] }[id];
+        const known = { 19019: ['Trueno Furioso, espada bendita del Hijo del Viento', 'LEGENDARY', 'WEAPON'], 18814: ['Gargantilla del Señor del Fuego', 'EPIC', 'NECK'],
+          17076: ['Escudo de Bonereaver', 'EPIC', 'TWOHWEAPON'], 16800: ['Botas de Arcanista', 'EPIC', 'FEET'] }[id];
         if (!known) throw new Error(`(demo) No conozco el ítem ${id}.`);
-        return { id, name: known[0], quality: known[1] };
+        return { id, name: known[0], quality: known[1], inventory_type: known[2] };
       },
       async listAllAttendance() {
         return clone(d.attendance.map((a) => ({ ...a, raid: d.raids.find((r) => r.id === a.raid_id) || null })));
@@ -535,6 +536,41 @@
         save();
       },
       async listAvailability() { return clone(d.availability); },
+      // ----- Listas BiS -----
+      async listBis(characterId) { return clone(d.bis.filter((x) => !characterId || x.character_id === characterId)); },
+      async saveBisItem(row) {
+        const c = d.characters.find((x) => x.id === row.character_id);
+        const admin = (d.profiles.find((x) => x.id === d.currentUserId) || {}).role === 'admin';
+        if (!c || !(admin || (c.user_id === d.currentUserId && !c.bis_locked))) throw new Error('No tienes permiso para hacer eso.');
+        d.bis = d.bis.filter((x) => !(x.character_id === row.character_id && x.slot === row.slot));
+        d.bis.push({ source: 'wowhead', item_source: null, ...row, updated_at: new Date().toISOString(), updated_by: d.currentUserId }); save();
+      },
+      async deleteBisItem(characterId, slot) {
+        const c = d.characters.find((x) => x.id === characterId);
+        const admin = (d.profiles.find((x) => x.id === d.currentUserId) || {}).role === 'admin';
+        if (!c || !(admin || (c.user_id === d.currentUserId && !c.bis_locked))) throw new Error('No tienes permiso para hacer eso.');
+        d.bis = d.bis.filter((x) => !(x.character_id === characterId && x.slot === slot)); save();
+      },
+      async setBisLock(characterId, locked) {
+        const c = d.characters.find((x) => x.id === characterId);
+        const admin = (d.profiles.find((x) => x.id === d.currentUserId) || {}).role === 'admin';
+        if (!c || !(admin || (locked && c.user_id === d.currentUserId))) throw new Error('Solo un admin puede desbloquear una lista BiS confirmada');
+        c.bis_locked = locked; c.bis_locked_at = locked ? new Date().toISOString() : null; save();
+      },
+      async setBisSpec(characterId, spec) {
+        const c = d.characters.find((x) => x.id === characterId);
+        if (c) { c.bis_spec = spec; save(); }
+      },
+      async wowtbcList(slug) {
+        // En el demo no hay conexión con wowtbc.gg: lista de ejemplo
+        await new Promise((r) => setTimeout(r, 300));
+        const slots = {};
+        BIS_SLOTS.forEach((sl, i) => {
+          slots[sl.id] = [1, 2, 3].map((k) => ({ id: 900000 + i * 10 + k, name: `${sl.label} de ejemplo ${k}`, bis: k === 1, delta: k === 1 ? 0 : -k,
+            quality: k === 1 ? 'EPIC' : 'RARE', source: k === 1 ? 'Guarida de Onyxia' : 'Mazmorras', slot: sl.id }));
+        });
+        return { spec: slug, phases: [{ key: 'pre-raid', slots }], demo: true };
+      },
       async getAvailability(userId) { const a = d.availability.find((x) => x.user_id === userId); return a ? clone(a) : null; },
       async saveAvailability(slots, note) {
         d.availability = d.availability.filter((x) => x.user_id !== d.currentUserId);
@@ -728,6 +764,32 @@
         if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
       },
       async listSignups(raidId) { return must(await sb.from('signups').select('*').eq('raid_id', raidId)); },
+      // ----- Listas BiS -----
+      async listBis(characterId) {
+        let q = sb.from('bis_items').select('*');
+        if (characterId) q = q.eq('character_id', characterId);
+        const { data, error } = await q;
+        if (error) { console.warn('Listas BiS no disponibles:', error.message); return []; }
+        return data;
+      },
+      async saveBisItem(row) {
+        must(await sb.from('bis_items').upsert({ ...row, updated_at: new Date().toISOString(), updated_by: S.uid }, { onConflict: 'character_id,slot' }));
+      },
+      async deleteBisItem(characterId, slot) {
+        const rows = must(await sb.from('bis_items').delete().eq('character_id', characterId).eq('slot', slot).select('slot'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async setBisLock(characterId, locked) {
+        const rows = must(await sb.from('characters').update({ bis_locked: locked }).eq('id', characterId).select('id'));
+        if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
+      },
+      async setBisSpec(characterId, spec) { must(await sb.from('characters').update({ bis_spec: spec }).eq('id', characterId).select('id')); },
+      async wowtbcList(slug) {
+        const { data, error } = await sb.functions.invoke('armory', { body: { wowtbc: slug } });
+        if (error) throw new Error('No se pudo conectar con wowtbc.gg.');
+        if (data && data.error) throw new Error(data.error);
+        return data;
+      },
       async listAvailability() {
         const { data, error } = await sb.from('availability').select('*');
         return error ? [] : data;
@@ -910,6 +972,7 @@
         case 'cores':      return await viewCores();
         case 'core':       return await viewCore(parts[1]);
         case 'botin':      return await viewLoot();
+        case 'bis':        return parts[1] ? await viewBisChar(parts[1]) : await viewBisAll();
         case 'ajustes':    return await viewSettings();
         default:           location.hash = '#/inicio';
       }
@@ -1128,9 +1191,9 @@
 
   // ---------- Detalle de raid ----------
   async function viewRaid(id) {
-    const [r, profiles, chars, signups, cores, attendance, reserves, loot] = await Promise.all([
+    const [r, profiles, chars, signups, cores, attendance, bisItems, loot] = await Promise.all([
       api.getRaid(id), api.listProfiles(), api.listCharacters(), api.listSignups(id), api.listCores(), api.listAttendance(id),
-      api.listSoftReserves(id), api.listLoot({ raidId: id })]);
+      api.listBis(), api.listLoot({ raidId: id })]);
     if (!r) {
       $('#view').innerHTML = `<div class="panel"><h2>Raid no encontrada</h2><a href="#/calendario">Volver al calendario</a></div>`;
       return;
@@ -1254,7 +1317,7 @@
         </div>
       </div>
 
-      ${softResHtml(r, { reserves, leader, signups, myChars, pById, cById, mainByUser })}
+      ${raidBisHtml(r, { participants: [...going, ...waiting].map(charOf).filter(Boolean), bisItems, leader })}
       ${raidLootHtml(r, { loot, leader, cById, pById })}
       ${leader ? waRaidPanel(r, { signups, members, attendance, core, pById, cById, mainByUser }) : ''}
       ${attendanceHtml(r, { leader, signups, members, attendance, profiles, pById, cById, mainByUser })}`;
@@ -2087,6 +2150,293 @@
       <div class="modal-actions"><button type="button" class="btn primary" data-action="close-modal">Entendido</button></div>`, async () => false);
   }
 
+  // =================================================================
+  //  LISTAS BiS (reemplazan a las reservas suaves)
+  //  Una pieza por ranura; se elige de wowtbc.gg o pegando un link de
+  //  Wowhead. Al confirmar queda bloqueada: solo un admin la cambia.
+  // =================================================================
+  const BIS_SLOTS = [
+    { id: 'head', label: 'Cabeza', inv: ['HEAD'] },
+    { id: 'neck', label: 'Cuello', inv: ['NECK'] },
+    { id: 'shoulder', label: 'Hombros', inv: ['SHOULDER'] },
+    { id: 'back', label: 'Espalda', inv: ['CLOAK'] },
+    { id: 'chest', label: 'Pecho', inv: ['CHEST', 'ROBE'] },
+    { id: 'wrist', label: 'Muñecas', inv: ['WRIST'] },
+    { id: 'hands', label: 'Manos', inv: ['HAND'] },
+    { id: 'waist', label: 'Cintura', inv: ['WAIST'] },
+    { id: 'legs', label: 'Piernas', inv: ['LEGS'] },
+    { id: 'feet', label: 'Pies', inv: ['FEET'] },
+    { id: 'finger1', label: 'Anillo 1', inv: ['FINGER'] },
+    { id: 'finger2', label: 'Anillo 2', inv: ['FINGER'] },
+    { id: 'trinket1', label: 'Abalorio 1', inv: ['TRINKET'] },
+    { id: 'trinket2', label: 'Abalorio 2', inv: ['TRINKET'] },
+    { id: 'main', label: 'Mano principal', inv: ['WEAPON', 'TWOHWEAPON', 'WEAPONMAINHAND'] },
+    { id: 'off', label: 'Mano secundaria', inv: ['WEAPON', 'WEAPONOFFHAND', 'SHIELD', 'HOLDABLE'], optional: true },
+    { id: 'ranged', label: 'A distancia / Reliquia', inv: ['RANGED', 'RANGEDRIGHT', 'THROWN', 'RELIC'] },
+  ];
+  const BIS_REQUIRED = BIS_SLOTS.filter((s) => !s.optional).length;
+  const INV_LABEL = { HEAD: 'Cabeza', NECK: 'Cuello', SHOULDER: 'Hombros', CLOAK: 'Espalda', CHEST: 'Pecho', ROBE: 'Pecho', WRIST: 'Muñecas',
+    HAND: 'Manos', WAIST: 'Cintura', LEGS: 'Piernas', FEET: 'Pies', FINGER: 'Anillo', TRINKET: 'Abalorio', WEAPON: 'Arma de una mano',
+    TWOHWEAPON: 'Arma de dos manos', WEAPONMAINHAND: 'Mano principal', WEAPONOFFHAND: 'Mano secundaria', SHIELD: 'Escudo',
+    HOLDABLE: 'Sostener en mano secundaria', RANGED: 'A distancia', RANGEDRIGHT: 'A distancia', THROWN: 'Arrojadiza', RELIC: 'Reliquia',
+    BODY: 'Camisa', TABARD: 'Tabardo' };
+  // Especializaciones de las listas de Warcraft Forever en wowtbc.gg
+  const WOWTBC_SPECS = {
+    'Guerrero': [['Armas', 'arms-warrior'], ['Furia', 'fury-warrior'], ['Protección', 'protection-warrior']],
+    'Paladín': [['Sagrado', 'holy-paladin'], ['Protección', 'protection-paladin'], ['Reprensión', 'retribution-paladin'], ['Shockadin', 'shockadin-paladin']],
+    'Cazador': [['Bestias', 'beast-mastery-hunter'], ['Puntería', 'marksmanship-hunter'], ['Supervivencia', 'survival-hunter'], ['Supervivencia (cuerpo a cuerpo)', 'survival-melee-hunter']],
+    'Pícaro': [['Asesinato', 'assassination-rogue'], ['Combate', 'combat-rogue'], ['Sutileza', 'subtlety-rogue']],
+    'Sacerdote': [['Disciplina', 'discipline-priest'], ['Sagrado', 'holy-priest'], ['Sombra', 'shadow-priest']],
+    'Chamán': [['Elemental', 'elemental-shaman'], ['Mejora', 'enhancement-shaman'], ['Restauración', 'restoration-shaman']],
+    'Mago': [['Arcano', 'arcane-mage'], ['Fuego', 'fire-mage'], ['Escarcha', 'frost-mage']],
+    'Brujo': [['Aflicción', 'affliction-warlock'], ['Demonología', 'demonology-warlock'], ['Destrucción', 'destruction-warlock']],
+    'Druida': [['Equilibrio', 'balance-druid'], ['Feral (tanque)', 'feral-tank-druid'], ['Feral (DPS)', 'feral-dps-druid'], ['Restauración', 'restoration-druid']],
+  };
+  const wowtbcDefault = (c) => {
+    const list = WOWTBC_SPECS[c.class] || [];
+    return (list.find(([l]) => l === c.spec) || list[0] || [])[1] || '';
+  };
+  const wowtbcSpecLabel = (c, slug) => ((WOWTBC_SPECS[c.class] || []).find(([, s]) => s === slug) || [])[0] || '';
+  const phaseLabel = (k) => ({ 'pre-raid': 'Pre-raid', 'pre-raid-realistic': 'Pre-raid (realista)' }[k] || cap(String(k).replace(/-/g, ' ')));
+  const bisCount = (items) => BIS_SLOTS.filter((s) => !s.optional && items.some((x) => x.slot === s.id)).length;
+  const bisBadge = (c, n) => (c.bis_locked ? '<span class="badge st-completada">🔒 Confirmada</span>'
+    : `<span class="badge${n >= BIS_REQUIRED ? ' st-programada' : ''}">✏️ ${n}/${BIS_REQUIRED}</span>`);
+
+  // ---------- Página de la lista BiS de un personaje ----------
+  const bisUI = { charId: null, spec: '', phase: '', list: null, error: '' };
+
+  async function viewBisChar(charId) {
+    const [chars, profiles, items] = await Promise.all([api.listCharacters(), api.listProfiles(), api.listBis(charId)]);
+    const c = chars.find((x) => x.id === charId);
+    if (!c) { $('#view').innerHTML = '<div class="panel"><h2>Personaje no encontrado</h2><a href="#/bis">Volver a BiS</a></div>'; return; }
+    const p = byId(profiles)[c.user_id];
+    const owner = c.user_id === S.uid, admin = S.me.role === 'admin';
+    const editable = admin || (owner && !c.bis_locked);
+    if (bisUI.charId !== charId) Object.assign(bisUI, { charId, spec: c.bis_spec || wowtbcDefault(c), phase: '', list: null, error: '' });
+    if (editable && !bisUI.list && bisUI.spec && !bisUI.error) {
+      try { bisUI.list = await api.wowtbcList(bisUI.spec); } catch (e) { bisUI.error = errMsg(e); }
+    }
+    const phases = (bisUI.list && bisUI.list.phases) || [];
+    if (!phases.some((x) => x.key === bisUI.phase)) bisUI.phase = (phases[0] || {}).key || '';
+    const phase = phases.find((x) => x.key === bisUI.phase) || null;
+    const bySlot = Object.fromEntries(items.map((x) => [x.slot, x]));
+    const n = bisCount(items);
+    const complete = n >= BIS_REQUIRED;
+
+    const row = (s) => {
+      const cur = bySlot[s.id];
+      const opts = phase && phase.slots[s.id] ? phase.slots[s.id] : [];
+      return `<tr class="${cur ? '' : 'bis-empty'}">
+        <td class="bis-slot">${esc(s.label)}${s.optional ? '<span class="muted small">opcional</span>' : ''}</td>
+        <td class="wrap">${cur ? `${lootItemLink(cur)} <span class="badge src-${esc(cur.source)}" title="Elegido desde ${cur.source === 'wowtbc' ? 'wowtbc.gg' : 'Wowhead'}">${cur.source === 'wowtbc' ? 'wowtbc' : 'Wowhead'}</span>
+            ${cur.item_source ? `<div class="muted small">📍 ${esc(cur.item_source)}</div>` : ''}`
+          : `<span class="muted">${s.optional ? '— (vacío si usas arma de dos manos)' : '— sin elegir —'}</span>`}</td>
+        ${editable ? `<td class="bis-pick">
+          ${opts.length ? `<select class="bis-sel" data-slot="${s.id}" aria-label="Elegir ${esc(s.label)} de wowtbc">
+            <option value="">Elegir de wowtbc.gg…</option>
+            ${opts.map((it) => `<option value="${it.id}" ${cur && cur.item_id === it.id ? 'selected' : ''}>${it.bis ? '⭐ ' : ''}${esc(it.name)}${it.delta ? ` (${it.delta})` : ''}${it.source ? ' · ' + esc(it.source) : ''}</option>`).join('')}
+          </select>` : ''}
+          <div class="bis-wh">
+            <input class="bis-link" data-slot="${s.id}" placeholder="o pega un link de Wowhead" autocomplete="off" aria-label="Link de Wowhead para ${esc(s.label)}">
+            <button class="btn small" data-action="bis-wh" data-slot="${s.id}">Usar</button>
+            ${cur ? `<button class="btn small danger" data-action="bis-del" data-slot="${s.id}" title="Quitar">✕</button>` : ''}
+          </div></td>` : ''}
+      </tr>`;
+    };
+
+    $('#view').innerHTML = `
+      <p><a href="#/bis" class="small">‹ Volver a BiS del clan</a></p>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h1 style="margin-bottom:4px"><span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span></h1>
+            <span class="muted small">${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''} · Nivel ${esc(c.level || '?')} · ${esc(p ? p.display_name : '')}</span>
+            ${bisBadge(c, n)}
+          </div>
+          <div class="btn-row">
+            ${owner && !c.bis_locked ? `<button class="btn ${complete ? 'primary' : ''}" data-action="bis-lock" data-id="${esc(c.id)}" ${complete ? '' : 'disabled'}
+              title="${complete ? 'Confirmar y bloquear la lista' : `Faltan ${BIS_REQUIRED - n} ranuras`}">✅ Confirmar lista</button>` : ''}
+            ${admin && !owner && !c.bis_locked ? `<button class="btn" data-action="bis-lock" data-id="${esc(c.id)}">🔒 Confirmar (admin)</button>` : ''}
+            ${admin && c.bis_locked ? `<button class="btn" data-action="bis-unlock" data-id="${esc(c.id)}">🔓 Desbloquear</button>` : ''}
+          </div>
+        </div>
+        ${c.bis_locked ? `<div class="ok-note">🔒 Lista confirmada${c.bis_locked_at ? ' el ' + esc(new Date(c.bis_locked_at).toLocaleDateString('es-CL')) : ''}. ${admin ? 'Como admin puedes editarla o desbloquearla.' : 'Solo un admin puede cambiarla.'}</div>`
+          : owner ? `<p class="muted small" style="margin:8px 0 0">Elige una pieza para cada ranura (la mano secundaria es opcional). ${complete ? 'Ya está completa: revísala y presiona <b>✅ Confirmar lista</b>. Después no podrás cambiarla.' : `Te faltan <b>${BIS_REQUIRED - n}</b>.`}</p>` : ''}
+      </div>
+
+      ${editable ? `<div class="panel">
+        <div class="panel-head"><h2>Fuentes</h2>
+          <div class="btn-row">
+            ${bisUI.spec ? `<a class="btn small" href="https://wowtbc.gg/warcraftforever/bis-list/${esc(bisUI.spec)}/" target="_blank" rel="noopener">🔗 wowtbc.gg</a>` : ''}
+            <a class="btn small" href="https://www.wowhead.com/classic" target="_blank" rel="noopener">🔗 Wowhead</a>
+          </div></div>
+        <div class="form-grid">
+          <div class="field"><label for="bis-spec">Especialización (wowtbc.gg)</label>
+            <select id="bis-spec">${(WOWTBC_SPECS[c.class] || []).map(([l, s]) => `<option value="${s}" ${s === bisUI.spec ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+          <div class="field"><label for="bis-phase">Fase</label>
+            <select id="bis-phase" ${phases.length ? '' : 'disabled'}>${phases.map((x) => `<option value="${esc(x.key)}" ${x.key === bisUI.phase ? 'selected' : ''}>${esc(phaseLabel(x.key))}</option>`).join('') || '<option>—</option>'}</select></div>
+        </div>
+        ${bisUI.error ? `<p class="form-error">⚠️ No se pudo cargar la lista de wowtbc.gg: ${esc(bisUI.error)} Puedes usar links de Wowhead.</p>` : ''}
+        ${phase ? `<div class="btn-row" style="margin-top:10px"><button class="btn small primary" data-action="bis-fill" ${n >= BIS_REQUIRED ? 'disabled' : ''}>⭐ Rellenar lo vacío con los BiS de wowtbc</button></div>` : ''}
+        <p class="muted small" style="margin:8px 0 0">En cada ranura elige de la lista de wowtbc.gg (⭐ = el mejor; el número es cuánto rinde menos) o pega el link de un ítem de Wowhead.</p>
+      </div>` : ''}
+
+      <div class="panel">
+        <div class="panel-head"><h2>🎯 Lista BiS</h2><span class="muted small">${n}/${BIS_REQUIRED} ranuras</span></div>
+        <div class="table-wrap"><table class="bis-table">
+          <thead><tr><th>Ranura</th><th>Ítem</th>${editable ? '<th>Cambiar</th>' : ''}</tr></thead>
+          <tbody>${BIS_SLOTS.map(row).join('')}</tbody>
+        </table></div>
+        <p class="muted small" id="bis-msg" style="margin:8px 0 0"></p>
+      </div>`;
+
+    if (!editable) return;
+    $('#bis-spec').addEventListener('change', async (e) => {
+      bisUI.spec = e.target.value; bisUI.list = null; bisUI.error = ''; bisUI.phase = '';
+      try { await api.setBisSpec(c.id, bisUI.spec); } catch (_) { /* no es grave */ }
+      viewBisChar(charId);
+    });
+    $('#bis-phase').addEventListener('change', (e) => { bisUI.phase = e.target.value; viewBisChar(charId); });
+    document.querySelectorAll('.bis-sel').forEach((sel) => sel.addEventListener('change', async () => {
+      if (!sel.value) return;
+      const it = (phase.slots[sel.dataset.slot] || []).find((x) => String(x.id) === sel.value);
+      try {
+        await saveBisPick(c, items, sel.dataset.slot, { item_id: it.id, item_name: it.name, item_quality: it.quality,
+          source: 'wowtbc', item_source: it.source || it.sourceType || null });
+        pendingRefresh = false;
+        viewBisChar(charId);
+      } catch (e) { toast(errMsg(e), 'error'); sel.value = ''; }
+    }));
+  }
+
+  // Guarda una pieza (evita repetir el mismo anillo o abalorio en las dos ranuras)
+  async function saveBisPick(c, items, slot, item) {
+    const pair = { finger1: 'finger2', finger2: 'finger1', trinket1: 'trinket2', trinket2: 'trinket1' }[slot];
+    if (pair && items.some((x) => x.slot === pair && x.item_id === item.item_id)) {
+      throw new Error(`Ese ítem ya está en ${BIS_SLOTS.find((s) => s.id === pair).label}. Elige otro.`);
+    }
+    await api.saveBisItem({ character_id: c.id, slot, ...item });
+  }
+
+  // ---------- Página "BiS" del clan ----------
+  const bisAllUI = { core: '', q: '' };
+  async function viewBisAll() {
+    const [chars, profiles, items, cores, members] = await Promise.all([api.listCharacters(), api.listProfiles(), api.listBis(),
+      api.listCores(), api.listAllCoreMembers()]);
+    const pById = byId(profiles), cById = byId(chars);
+    const itemsBy = {};
+    items.forEach((x) => { (itemsBy[x.character_id] = itemsBy[x.character_id] || []).push(x); });
+    const visibleCores = cores.filter((c) => c.published || isLeader());
+    if (bisAllUI.core && !visibleCores.some((c) => c.id === bisAllUI.core)) bisAllUI.core = '';
+    const inCore = bisAllUI.core ? new Set(members.filter((m) => m.core_id === bisAllUI.core).map((m) => m.character_id)) : null;
+    const list = chars.filter((c) => (inCore ? inCore.has(c.id) : (c.is_main || itemsBy[c.id] || c.user_id === S.uid)) && pById[c.user_id])
+      .sort((a, b) => (b.user_id === S.uid) - (a.user_id === S.uid) || (b.bis_locked - a.bis_locked) || bisCount(itemsBy[b.id] || []) - bisCount(itemsBy[a.id] || []) || a.name.localeCompare(b.name));
+    const confirmed = list.filter((c) => c.bis_locked).length;
+
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>🎯 Listas BiS (${confirmed}/${list.length} confirmadas)</h2>
+          <div class="btn-row">
+            <select id="bis-core" aria-label="Filtrar por core"><option value="">${inCore ? 'Todos' : 'Principales del clan'}</option>
+              ${visibleCores.map((c) => `<option value="${esc(c.id)}" ${bisAllUI.core === c.id ? 'selected' : ''}>Core: ${esc(c.name)}</option>`).join('')}</select>
+            ${isLeader() ? `<button class="btn small primary" data-action="bis-export-all">📋 Exportar a Gargul</button>` : ''}
+          </div></div>
+        <p class="muted small" style="margin-top:0">Cada jugador elige una pieza por ranura y confirma su lista; después solo un admin puede cambiarla.
+          El loot master importa las listas confirmadas en Gargul y, cuando cae un ítem, ve quiénes lo tienen como BiS.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Personaje</th><th>Jugador</th><th>Especialización</th><th>Progreso</th><th>Estado</th><th></th></tr></thead>
+          <tbody>${list.map((c) => { const n = bisCount(itemsBy[c.id] || []); return `<tr>
+            <td><span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span> <span class="muted small">${esc(c.class)}</span></td>
+            <td class="muted">${esc(pById[c.user_id].display_name)}</td>
+            <td class="muted small">${esc(wowtbcSpecLabel(c, c.bis_spec || wowtbcDefault(c)) || c.spec || '—')}</td>
+            <td><div class="bis-bar" title="${n} de ${BIS_REQUIRED}"><div style="width:${Math.round((100 * n) / BIS_REQUIRED)}%"></div></div></td>
+            <td>${bisBadge(c, n)}</td>
+            <td><a class="btn small" href="#/bis/${esc(c.id)}">${(c.user_id === S.uid && !c.bis_locked) || S.me.role === 'admin' ? 'Editar' : 'Ver'}</a></td>
+          </tr>`; }).join('')}</tbody>
+        </table></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>🔎 ¿Quién tiene un ítem como BiS?</h2></div>
+        <input id="bis-q" placeholder="Escribe parte del nombre del ítem o su número" autocomplete="off" value="${esc(bisAllUI.q)}">
+        <div id="bis-results" style="margin-top:10px"></div>
+      </div>`;
+
+    const renderResults = () => {
+      const q = norm(bisAllUI.q.trim());
+      const box = $('#bis-results');
+      if (q.length < 2) { box.innerHTML = '<p class="muted small">Escribe al menos 2 letras.</p>'; return; }
+      const hits = items.filter((x) => cById[x.character_id] && (norm(x.item_name).includes(q) || String(x.item_id) === q));
+      const byItem = {};
+      hits.forEach((x) => { (byItem[x.item_id] = byItem[x.item_id] || { item: x, who: [] }).who.push(cById[x.character_id]); });
+      const groups = Object.values(byItem).sort((a, b) => b.who.length - a.who.length).slice(0, 30);
+      box.innerHTML = groups.length ? `<div class="table-wrap"><table><tbody>${groups.map((g) => `<tr>
+          <td class="wrap">${lootItemLink(g.item)}</td>
+          <td class="wrap">${g.who.map((c) => `<a href="#/bis/${esc(c.id)}" class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</a>${c.bis_locked ? '' : ' <span class="muted small">(sin confirmar)</span>'}`).join(', ')}</td>
+        </tr>`).join('')}</tbody></table></div>` : '<p class="muted small">Nadie tiene un ítem con ese nombre en su lista.</p>';
+    };
+    renderResults();
+    $('#bis-q').addEventListener('input', (e) => { bisAllUI.q = e.target.value; renderResults(); });
+    $('#bis-core').addEventListener('change', (e) => { bisAllUI.core = e.target.value; viewBisAll(); });
+  }
+
+  // ---------- Exportar a Gargul (formato That's My BIS: /gl tmb) ----------
+  async function openBisExport(title, charIds) {
+    const [chars, items, loot] = await Promise.all([api.listCharacters(), api.listBis(), api.listLoot()]);
+    const cById = byId(chars);
+    const set = new Set(charIds);
+    const got = new Set(loot.filter((l) => l.character_id).map((l) => `${l.character_id}:${l.item_id}`));
+    const pending = chars.filter((c) => set.has(c.id) && !c.bis_locked);
+    const included = chars.filter((c) => set.has(c.id) && c.bis_locked);
+    const wishlists = {};
+    let entries = 0, received = 0;
+    items.forEach((x) => {
+      const c = cById[x.character_id];
+      if (!c || !c.bis_locked || !set.has(c.id)) return;
+      if (got.has(`${c.id}:${x.item_id}`)) { received++; return; } // ya lo recibió: no se exporta
+      const entry = `${fullName(c)}|1|2`;
+      const list = (wishlists[String(x.item_id)] = wishlists[String(x.item_id)] || []);
+      if (!list.includes(entry)) { list.push(entry); entries++; }
+    });
+    const text = JSON.stringify({ wishlists });
+    openModal(`
+      <h2>📋 Exportar BiS a Gargul</h2>
+      <p class="muted small" style="margin-top:0">${esc(title)} · ${included.length} listas confirmadas · ${entries} ítems${received ? ` · ${received} ya recibidos (no se incluyen)` : ''}.</p>
+      ${pending.length ? `<div class="warnings">⚠️ Sin confirmar (no se incluyen): ${pending.map((c) => esc(fullName(c))).join(', ')}</div>` : ''}
+      ${entries ? `<ol class="steps small">
+        <li>En el juego escribe <code>/gl tmb</code>.</li>
+        <li>Pega este texto y presiona <b>Import</b>.</li>
+        <li>Cuando caiga un ítem, Gargul muestra en su descripción quiénes lo tienen como BiS (lista de deseos).</li>
+      </ol>
+      <textarea class="gx-text" id="bis-export" rows="5" readonly>${esc(text)}</textarea>
+      <div class="btn-row" style="margin-top:8px"><button type="button" class="btn primary" id="bis-copy">📋 Copiar</button></div>`
+      : '<div class="empty">No hay listas confirmadas para exportar todavía.</div>'}
+      <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cerrar</button></div>`, async () => false);
+    const b = $('#bis-copy');
+    if (b) b.addEventListener('click', async () => {
+      const ta = $('#bis-export');
+      try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); }
+      toast('Copiado. Pégalo en Gargul con /gl tmb', 'ok');
+    });
+  }
+
+  // ---------- Panel en la página de la raid ----------
+  function raidBisHtml(r, { participants, bisItems, leader }) {
+    if (!participants.length) return '';
+    const itemsBy = {};
+    bisItems.forEach((x) => { (itemsBy[x.character_id] = itemsBy[x.character_id] || []).push(x); });
+    const ok = participants.filter((c) => c.bis_locked);
+    const missing = participants.filter((c) => !c.bis_locked);
+    return `<div class="panel" id="bis">
+      <div class="panel-head"><h2>🎯 BiS de los inscritos</h2>
+        <div class="btn-row"><span class="badge">${ok.length}/${participants.length} confirmadas</span>
+          ${leader ? `<button class="btn small primary" data-action="bis-export-raid" data-id="${esc(r.id)}">📋 Exportar a Gargul</button>` : ''}</div></div>
+      ${missing.length ? `<p class="small" style="margin-top:0">⏳ Sin confirmar: ${missing.map((c) => `<a href="#/bis/${esc(c.id)}" class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</a> <span class="muted small">(${bisCount(itemsBy[c.id] || [])}/${BIS_REQUIRED})</span>`).join(', ')}</p>`
+        : '<p class="ok-note" style="margin-top:0">✅ Todos los inscritos tienen su lista BiS confirmada.</p>'}
+      <p class="muted small" style="margin:0">Antes de la raid, el loot master exporta las listas a Gargul (<code>/gl tmb</code>). Para ver quién tiene un ítem, usa la página <a href="#/bis">BiS</a>.</p>
+    </div>`;
+  }
+
   // ---------- Asistencia de una raid ----------
   function attendanceHtml(r, { leader, signups, members, attendance, profiles, pById, cById, mainByUser }) {
     const attByUser = Object.fromEntries(attendance.map((a) => [a.user_id, a.status]));
@@ -2642,9 +2992,9 @@
 
   // ---------- Perfil ----------
   async function viewProfile(id) {
-    const [p, chars, st, history, adjustments, profiles, loot, allChars, allRaids, contact, av] = await Promise.all([api.getProfile(id), api.listCharacters(id),
+    const [p, chars, st, history, adjustments, profiles, loot, allChars, allRaids, contact, av, bisMine] = await Promise.all([api.getProfile(id), api.listCharacters(id),
       api.getStats(id), api.listAttendanceByUser(id), api.listAdjustments(id), api.listProfiles(), api.listLoot({ userId: id }), api.listCharacters(),
-      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z'), api.getContact(id), api.getAvailability(id)]);
+      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z'), api.getContact(id), api.getAvailability(id), api.listBis()]);
     const pById = byId(profiles);
     history.sort((a, b) => ((b.raid && b.raid.starts_at) || '').localeCompare((a.raid && a.raid.starts_at) || ''));
     if (!p) {
@@ -2687,7 +3037,7 @@
           <h2>Personajes</h2>
           ${own ? `<button class="btn primary" data-action="new-char">+ Agregar personaje</button>` : ''}
         </div>
-        ${chars.length ? `<div class="grid cards">${chars.map((c) => charCard(c, own)).join('')}</div>`
+        ${chars.length ? `<div class="grid cards">${chars.map((c) => charCard(c, own, bisCount(bisMine.filter((x) => x.character_id === c.id)))).join('')}</div>`
           : `<div class="empty">${own ? 'Todavía no tienes personajes. ¡Agrega el primero!' : 'Este jugador aún no tiene personajes.'}</div>`}
       </div>
 
@@ -2731,7 +3081,7 @@
       </div>`;
   }
 
-  function charCard(c, own) {
+  function charCard(c, own, bisN = 0) {
     const role = ROLES[c.role] || { icon: '', label: c.role };
     const profs = (c.professions || []).filter(Boolean);
     return `
@@ -2744,6 +3094,7 @@
         <div class="char-meta">Nivel ${esc(c.level)}${c.race ? ' · ' + esc(c.race) : ''} · ${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''} · ${role.icon} ${esc(role.label)}</div>
         <div class="char-meta">${c.item_level ? 'Nivel de objeto ' + esc(c.item_level) : 'Nivel de objeto —'}${profs.length ? ' · ' + profs.map(esc).join(', ') : ''}</div>
         ${reqBadges(c)}
+        <div class="char-meta">🎯 BiS: ${bisBadge(c, bisN)} <a class="small" href="#/bis/${esc(c.id)}">${(own && !c.bis_locked) || S.me.role === 'admin' ? 'Editar lista' : 'Ver lista'} ›</a></div>
         ${own ? `<div class="char-actions">
           <button class="btn small" data-action="edit-char" data-id="${esc(c.id)}">Editar</button>
           <button class="btn small" data-action="edit-req" data-id="${esc(c.id)}">🗝️ Requisitos</button>
@@ -3182,10 +3533,6 @@
           </select></div>
         <div class="field full"><label for="r-notes">Notas (opcional)</label>
           <textarea id="r-notes" name="notes" rows="3" maxlength="500" placeholder="Consumibles, punto de encuentro, etc.">${esc(r.notes || '')}</textarea></div>
-        <div class="field"><label for="r-sr">🎁 Reservas suaves por jugador</label>
-          <select id="r-sr" name="sr_limit">${[[0, 'Sin reservas'], [1, '1 ítem'], [2, '2 ítems'], [3, '3 ítems']].map(([v, l]) =>
-            `<option value="${v}" ${(r.sr_limit ?? 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        <div class="field"></div>
         ${id ? '' : `<div class="field"><label for="r-repeat">Repetir</label>
           <select id="r-repeat" name="repeat">
             <option value="1">No repetir</option>
@@ -3211,7 +3558,6 @@
         duration_min: parseInt(fd.get('duration_min'), 10) || 180,
         core_id: fd.get('core_id') || null,
         notes: String(fd.get('notes') || '').trim() || null,
-        sr_limit: parseInt(fd.get('sr_limit') ?? '1', 10),
       };
       if (id) data.id = id;
       const savedId = await api.saveRaid(data);
@@ -3307,6 +3653,93 @@
         case 'wa':         openWhatsApp(el.dataset.kind); break;
         case 'install':    await installApp(); break;
         case 'confirm-req': await openConfirmRequest(id); break;
+        // ----- Listas BiS -----
+        case 'bis-wh': {
+          const slot = el.dataset.slot;
+          const input = document.querySelector(`.bis-link[data-slot="${slot}"]`);
+          const msg = $('#bis-msg');
+          const parsed = parseItemInput(input.value);
+          if (!parsed) { msg.textContent = '⚠️ No reconozco el ítem. Pega un link de Wowhead (con “item=”) o su número.'; input.focus(); return; }
+          el.disabled = true;
+          try {
+            msg.textContent = 'Buscando el ítem…';
+            let it = null;
+            try { it = await api.lookupItem(parsed.id); } catch (_) { it = null; }
+            const def = BIS_SLOTS.find((x) => x.id === slot);
+            if (it && it.inventory_type && !def.inv.includes(it.inventory_type)) {
+              msg.textContent = `⚠️ ${it.name} es para “${INV_LABEL[it.inventory_type] || it.inventory_type}”, no para ${def.label}.`;
+              return;
+            }
+            const name = (it && it.name) || parsed.slugName;
+            if (!name) { msg.textContent = `⚠️ No encontré el ítem ${parsed.id}. Copia el link completo de Wowhead (incluye el nombre).`; return; }
+            const [chars, items] = await Promise.all([api.listCharacters(), api.listBis(bisUI.charId)]);
+            const c = chars.find((x) => x.id === bisUI.charId);
+            await saveBisPick(c, items, slot, { item_id: parsed.id, item_name: name, item_quality: (it && it.quality) || null, source: 'wowhead', item_source: null });
+            toast(`${def.label}: ${name}`, 'ok');
+            pendingRefresh = false;
+            route();
+          } catch (err) { msg.textContent = '⚠️ ' + errMsg(err); } finally { el.disabled = false; }
+          break;
+        }
+        case 'bis-del':
+          await api.deleteBisItem(bisUI.charId, el.dataset.slot);
+          route();
+          break;
+        case 'bis-fill': {
+          const phase = ((bisUI.list && bisUI.list.phases) || []).find((x) => x.key === bisUI.phase);
+          if (!phase) return;
+          const items = await api.listBis(bisUI.charId);
+          const chars = await api.listCharacters();
+          const c = chars.find((x) => x.id === bisUI.charId);
+          let n = 0;
+          for (const sl of BIS_SLOTS) {
+            if (items.some((x) => x.slot === sl.id)) continue;
+            const opts = phase.slots[sl.id] || [];
+            const pair = { finger2: 'finger1', trinket2: 'trinket1' }[sl.id];
+            const taken = pair ? (items.find((x) => x.slot === pair) || {}).item_id : null;
+            const it = opts.find((o) => o.bis && o.id !== taken) || opts.find((o) => o.id !== taken);
+            if (!it) continue;
+            const row = { character_id: c.id, slot: sl.id, item_id: it.id, item_name: it.name, item_quality: it.quality, source: 'wowtbc', item_source: it.source || it.sourceType || null };
+            await api.saveBisItem(row);
+            items.push(row);
+            n++;
+          }
+          toast(n ? `Se completaron ${n} ranuras con los BiS de wowtbc. Revísalas antes de confirmar.` : 'No había ranuras vacías que rellenar.', 'ok');
+          route();
+          break;
+        }
+        case 'bis-lock': {
+          const ok = await askConfirm('Una vez confirmada no podrás cambiarla. Solo un admin podrá editarla o desbloquearla.\n\nRevisa bien cada pieza antes de confirmar.',
+            { title: '✅ ¿Confirmar la lista BiS?', ok: 'Confirmar' });
+          if (!ok) return;
+          await api.setBisLock(id, true);
+          toast('Lista BiS confirmada 🔒', 'ok');
+          route();
+          break;
+        }
+        case 'bis-unlock':
+          if (!(await askConfirm('El dueño podrá volver a cambiar su lista hasta que la confirme de nuevo.', { title: '🔓 ¿Desbloquear la lista BiS?', ok: 'Desbloquear' }))) return;
+          await api.setBisLock(id, false);
+          toast('Lista desbloqueada', 'ok');
+          route();
+          break;
+        case 'bis-export-all': {
+          const [chars, members] = await Promise.all([api.listCharacters(), api.listAllCoreMembers()]);
+          const ids = bisAllUI.core ? members.filter((m) => m.core_id === bisAllUI.core).map((m) => m.character_id) : chars.map((c) => c.id);
+          await openBisExport(bisAllUI.core ? 'Core seleccionado' : 'Todo el clan', ids);
+          break;
+        }
+        case 'bis-export-raid': {
+          const raid = await api.getRaid(id);
+          const [sg, chars] = await Promise.all([api.listSignups(id), api.listCharacters()]);
+          const core = raid.core_id ? await api.getCore(raid.core_id) : null;
+          const cBy = byId(chars), main = {};
+          chars.forEach((c) => { if (c.is_main) main[c.user_id] = c; });
+          const { going, waiting } = splitGoing(sg, raidSize(raid, core));
+          const ids = [...going, ...waiting].map((s) => (cBy[s.character_id] || main[s.user_id] || {}).id).filter(Boolean);
+          await openBisExport(`${raid.title} (inscritos)`, ids);
+          break;
+        }
         case 'ics': { const raid = await api.getRaid(id); if (raid) downloadIcs(raid); break; }
         case 'save-av': {
           const slots = [...document.querySelectorAll('#disponibilidad input[name=av]:checked')].map((x) => x.value);
