@@ -2018,7 +2018,7 @@
   }
 
   // Estado del editor de core (se mantiene entre actualizaciones en tiempo real)
-  const coreUI = { id: null, cls: '', role: '', q: '' };
+  const coreUI = { id: null, cls: '', role: '', q: '', kind: '' };
 
   async function viewCore(id) {
     const [core, members, chars, profiles, stats] = await Promise.all([
@@ -2033,7 +2033,7 @@
         <p class="muted">El raid líder todavía no publica este core.</p><a href="#/cores">Volver a Cores</a></div>`;
       return;
     }
-    if (coreUI.id !== id) Object.assign(coreUI, { id, cls: '', role: '', q: '' });
+    if (coreUI.id !== id) Object.assign(coreUI, { id, cls: '', role: '', q: '', kind: '' });
 
     const cById = byId(chars), pById = byId(profiles);
     const sByUser = Object.fromEntries(stats.map((s) => [s.user_id, s]));
@@ -2056,6 +2056,8 @@
     if (inGroups.length && comp.sanador < minHeal) warnings.push(`Pocos sanadores: hay ${comp.sanador} y se recomiendan al menos ${minHeal}.`);
     const users = inGroups.map((m) => cById[m.character_id].user_id);
     const dupes = [...new Set(users.filter((u, i) => users.indexOf(u) !== i))];
+    const lowLvl = inGroups.map((m) => cById[m.character_id]).filter((c) => (c.level || 0) < 60);
+    if (lowLvl.length) warnings.push(`Bajo nivel 60 en los grupos: ${lowLvl.map((c) => `${fullName(c)} (${c.level || '?'})`).join(', ')}.`);
     dupes.forEach((u) => warnings.push(`${(pById[u] || {}).display_name || 'Un jugador'} tiene más de un personaje en los grupos.`));
 
     const moveOptions = (current) => [
@@ -2063,12 +2065,15 @@
       current == null ? '' : '<option value="bench">Suplentes</option>',
     ].join('');
 
+    // Nivel y principal/alter de cada personaje
+    const lvlTag = (c) => `<span class="lvl-tag${(c.level || 0) < 60 ? ' low' : ''}" title="Nivel ${esc(c.level || '?')}">Nv ${esc(c.level || '?')}</span>`;
+    const mainTag = (c) => (c.is_main ? '<span class="alt-tag main" title="Personaje principal">★ Principal</span>' : '<span class="alt-tag" title="Personaje secundario">Alter</span>');
     const chip = (m) => {
       const c = cById[m.character_id], p = pById[c.user_id], r = ROLES[c.role];
       return `<div class="core-chip" ${leader ? 'draggable="true"' : ''} data-char="${esc(c.id)}" style="--cls:${classColor(c.class)}">
         <span class="role-ico" title="${r.label}">${r.icon}</span>
         <span class="chip-main"><span class="chip-name">${esc(fullName(c))}</span>
-          <span class="chip-player">${esc(p ? p.display_name : '')}</span></span>
+          <span class="chip-player">${lvlTag(c)} ${c.is_main ? '<span class="alt-tag main" title="Personaje principal">★</span>' : '<span class="alt-tag" title="Personaje secundario">Alter</span>'} ${esc(p ? p.display_name : '')}</span></span>
         ${leader ? `<select class="move-sel" data-char="${esc(c.id)}" aria-label="Mover a ${esc(fullName(c))}">
           <option value="" selected disabled>⇄</option>${moveOptions(m.group_no || null)}
           <option value="remove">✕ Quitar del core</option></select>` : ''}
@@ -2114,6 +2119,9 @@
             <input id="cf-q" placeholder="Buscar nombre…" value="${esc(coreUI.q)}" autocomplete="off">
             <select id="cf-class"><option value="">Todas las clases</option>${Object.keys(CLASSES).map((k) =>
               `<option ${coreUI.cls === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+            <select id="cf-kind" aria-label="Principal o alter"><option value="">Principales y alters</option>
+              <option value="main" ${coreUI.kind === 'main' ? 'selected' : ''}>★ Solo principales</option>
+              <option value="alt" ${coreUI.kind === 'alt' ? 'selected' : ''}>Solo alters</option></select>
             <select id="cf-role"><option value="">Todos los roles</option>${Object.entries(ROLES).map(([k, r]) =>
               `<option value="${k}" ${coreUI.role === k ? 'selected' : ''}>${r.icon} ${r.label}</option>`).join('')}</select>
           </div>
@@ -2140,6 +2148,7 @@
     const renderRoster = () => {
       const q = norm(coreUI.q);
       const list = pool.filter((c) => (!coreUI.cls || c.class === coreUI.cls) && (!coreUI.role || c.role === coreUI.role) &&
+        (!coreUI.kind || (coreUI.kind === 'main') === !!c.is_main) &&
         (!q || norm(c.name).includes(q) || norm((pById[c.user_id] || {}).display_name).includes(q)))
         .sort((a, b) => (b.is_main - a.is_main) || ((sByUser[b.user_id] || {}).score || 0) - ((sByUser[a.user_id] || {}).score || 0) || a.name.localeCompare(b.name));
       $('#rosterCount').textContent = `${list.length} disponibles`;
@@ -2148,8 +2157,8 @@
         return `<div class="roster-row" draggable="true" data-char="${esc(c.id)}" style="--cls:${classColor(c.class)}">
           <div class="rr-info">
             <div><span class="role-ico">${r.icon}</span> <span class="cls">${esc(fullName(c))}</span>
-              <span class="muted small">${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''}</span>${c.is_main ? ' <span class="muted small">★</span>' : ''}</div>
-            <div class="muted small">${esc(p ? p.display_name : '')} · ⭐ ${esc(s.score ?? 0)} · ${s.asistencia_pct == null ? 'sin asistencia' : s.asistencia_pct + '% asist.'}</div>
+              <span class="muted small">${esc(c.class)}${c.spec ? ' ' + esc(c.spec) : ''}</span></div>
+            <div class="muted small">${lvlTag(c)} ${mainTag(c)}${c.item_level ? ` <span title="Nivel de objeto">iLvl ${esc(c.item_level)}</span>` : ''} · ${esc(p ? p.display_name : '')} · ⭐ ${esc(s.score ?? 0)} · ${s.asistencia_pct == null ? 'sin asistencia' : s.asistencia_pct + '% asist.'}</div>
           </div>
           <select class="add-sel" data-char="${esc(c.id)}" aria-label="Agregar a ${esc(fullName(c))}">
             <option value="" selected disabled>+ Agregar</option>${addOptions}</select>
@@ -2160,6 +2169,7 @@
     $('#cf-q').addEventListener('input', (e) => { coreUI.q = e.target.value; renderRoster(); });
     $('#cf-class').addEventListener('change', (e) => { coreUI.cls = e.target.value; renderRoster(); });
     $('#cf-role').addEventListener('change', (e) => { coreUI.role = e.target.value; renderRoster(); });
+    $('#cf-kind').addEventListener('change', (e) => { coreUI.kind = e.target.value; renderRoster(); });
   }
 
   // Mover un personaje dentro del core: número de grupo, 'bench' (suplentes) o 'remove' (quitar)

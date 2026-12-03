@@ -434,3 +434,9 @@ code { background: var(--bg-2); border: 1px solid var(--border); border-radius: 
 .cf-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
 .cf-row .badge { margin-left: 4px; }
 .cf-send.sent { opacity: .6; }
+
+/* ===== Nivel y principal/alter en el editor de cores ===== */
+.lvl-tag, .alt-tag { display: inline-block; font-size: .7rem; font-weight: 600; line-height: 1.4; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); white-space: nowrap; }
+.lvl-tag.low { color: #ff8f8a; border-color: #6b2b29; }
+.alt-tag.main { color: var(--gold-2); border-color: #6b5525; }
+.roster-filters select:last-child { grid-column: 1 / -1; }
