@@ -565,3 +565,10 @@ tr.bis-got td { background: rgba(92, 184, 92, .06); }
 .push-prefs { display: flex; flex-direction: column; gap: 8px; }
 .push-prefs .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .push-prefs input { width: 18px; height: 18px; accent-color: var(--gold); }
+
+/* Página de confirmación de un toque */
+.rsvp { max-width: 520px; margin: 24px auto; }
+.rsvp-state { background: var(--bg-2); border: 1px solid var(--border); border-left: 3px solid var(--gold); border-radius: 8px; padding: 12px 14px; margin-top: 10px; }
+.rsvp-state.saved { border-left-color: var(--ok); animation: rsvp-pop .35s ease-out; }
+@keyframes rsvp-pop { from { transform: scale(.97); opacity: .5; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rsvp-state.saved { animation: none; } }

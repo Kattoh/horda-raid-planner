@@ -563,6 +563,53 @@
         d.loot = d.loot.filter((x) => x.id !== id); save();
       },
       async listSignups(raidId) { return clone(d.signups.filter((s) => s.raid_id === raidId)); },
+      // ----- Confirmación de un toque (enlaces personales) -----
+      async rsvpLinks(raidId, userIds) {
+        if (!demoIsLeader()) throw new Error('Solo los líderes pueden pedir confirmación.');
+        d.rsvp = d.rsvp || [];
+        const out = {};
+        userIds.forEach((u) => {
+          let t = d.rsvp.find((x) => x.raid_id === raidId && x.user_id === u);
+          if (!t) { t = { token: Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12), raid_id: raidId, user_id: u }; d.rsvp.push(t); }
+          out[u] = t.token;
+        });
+        save();
+        return out;
+      },
+      async rsvpInfo(token) {
+        const t = (d.rsvp || []).find((x) => x.token === token);
+        if (!t) return { error: 'Este enlace no es válido. Pídele uno nuevo a tu líder.' };
+        const r = d.raids.find((x) => x.id === t.raid_id);
+        const s = d.signups.find((x) => x.raid_id === t.raid_id && x.user_id === t.user_id);
+        const c = d.characters.find((x) => s && x.id === s.character_id) || d.characters.find((x) => x.user_id === t.user_id && x.is_main);
+        const p = d.profiles.find((x) => x.id === t.user_id);
+        const core = d.cores.find((x) => x.id === r.core_id);
+        const size = raidSize(r, core);
+        const voy = d.signups.filter((x) => x.raid_id === r.id && x.status === 'voy')
+          .sort((a, b) => (a.voy_at || '').localeCompare(b.voy_at || '') || a.user_id.localeCompare(b.user_id));
+        const rk = s && s.status === 'voy' ? voy.findIndex((x) => x.user_id === t.user_id) + 1 : 0;
+        return { raid_id: r.id, title: r.title, instance: r.instance, starts_at: r.starts_at, raid_status: r.status,
+          open: r.status === 'programada' && new Date(r.starts_at) > new Date(),
+          name: c ? fullName(c) : (p ? p.display_name : 'Jugador'), answer: s ? s.status : null,
+          wait: rk > size ? rk - size : null, going: voy.length, size };
+      },
+      async rsvpSet(token, status) {
+        const info = await this.rsvpInfo(token);
+        if (info.error) return info;
+        if (!info.open) return { error: 'Esta raid ya empezó o no está abierta, así que ya no se puede cambiar la respuesta.' };
+        const t = d.rsvp.find((x) => x.token === token);
+        const now = new Date().toISOString();
+        const i = d.signups.findIndex((x) => x.raid_id === t.raid_id && x.user_id === t.user_id);
+        if (i >= 0) {
+          const old = d.signups[i];
+          d.signups[i] = { ...old, status, updated_at: now, voy_at: status === 'voy' ? (old.status === 'voy' ? old.voy_at : now) : null };
+        } else {
+          const c = d.characters.find((x) => x.user_id === t.user_id && x.is_main) || d.characters.find((x) => x.user_id === t.user_id);
+          d.signups.push({ raid_id: t.raid_id, user_id: t.user_id, character_id: c ? c.id : null, status, comment: null, updated_at: now, voy_at: status === 'voy' ? now : null });
+        }
+        save();
+        return this.rsvpInfo(token);
+      },
       async saveSignup(s) {
         const now = new Date().toISOString();
         const row = { comment: null, ...s, user_id: d.currentUserId, updated_at: now, voy_at: s.status === 'voy' ? now : null };
@@ -862,6 +909,22 @@
         if (!rows.length) throw new Error('No tienes permiso para hacer eso.');
       },
       async listSignups(raidId) { return must(await sb.from('signups').select('*').eq('raid_id', raidId)); },
+      // ----- Confirmación de un toque (enlaces personales) -----
+      async rsvpLinks(raidId, userIds) {
+        const { data, error } = await sb.rpc('rsvp_links', { p_raid: raidId, p_users: userIds });
+        if (error) throw new Error(error.message.includes('rsvp_links') ? 'Falta aplicar la actualización de la base de datos (confirmación de un toque).' : error.message);
+        return Object.fromEntries((data || []).map((x) => [x.user_id, x.token]));
+      },
+      async rsvpInfo(token) {
+        const { data, error } = await sb.rpc('rsvp_info', { p_token: token });
+        if (error) return { error: 'No se pudo revisar el enlace. Inténtalo de nuevo en un momento.' };
+        return data;
+      },
+      async rsvpSet(token, status) {
+        const { data, error } = await sb.rpc('rsvp_set', { p_token: token, p_status: status });
+        if (error) return { error: 'No se pudo guardar tu respuesta. Inténtalo de nuevo en un momento.' };
+        return data;
+      },
       // ----- Listas BiS -----
       async listBis(characterId) {
         let q = sb.from('bis_items').select('*');
@@ -959,6 +1022,12 @@
     } catch (e) {
       console.error(e);
       S.uid = null;
+    }
+
+    // Enlace de confirmación de un toque: funciona sin iniciar sesión
+    if (/^#\/c\//.test(location.hash)) {
+      window.addEventListener('hashchange', () => { if (/^#\/c\//.test(location.hash)) renderRsvp(); else location.reload(); });
+      return renderRsvp();
     }
 
     if (!S.uid) return renderLogin();
@@ -1085,6 +1154,7 @@
         case 'jugadores':  return await viewPlayers();
         case 'calendario': return await viewCalendar(parts[1]);
         case 'raid':       return await viewRaid(parts[1]);
+        case 'c':          return await renderRsvp();
         case 'cores':      return await viewCores();
         case 'core':       return await viewCore(parts[1]);
         case 'botin':      return await viewLoot();
@@ -1637,13 +1707,55 @@
     return { digits };
   }
 
-  function confirmPersonalText(r, name) {
+  function confirmPersonalText(r, name, token) {
     const d = new Date(r.starts_at);
+    const link = (st) => `${SITE_URL()}#/c/${token}/${st}`;
     return [
       `Hola ${name} 👋`,
       `¿Vas a la raid *${r.title}*${r.instance && r.instance !== r.title ? ' – ' + r.instance : ''}? Es ${dayWord(d)} a las ${hm(d)}.`,
-      `Confirma aquí (✅ Voy / 🤔 Tal vez / ❌ No puedo): ${SITE_URL()}#/raid/${r.id}`,
+      ...(token ? ['Toca tu respuesta:', `✅ Voy: ${link('voy')}`, `🤔 Tal vez: ${link('tal_vez')}`, `❌ No puedo: ${link('no_puedo')}`]
+        : [`Confirma aquí (✅ Voy / 🤔 Tal vez / ❌ No puedo): ${SITE_URL()}#/raid/${r.id}`]),
     ].join('\n');
+  }
+
+  // ---------- Página del enlace de un toque (no pide iniciar sesión) ----------
+  async function renderRsvp() {
+    const [, , token, want] = location.hash.split('/');
+    $('#topbar').hidden = !S.me;
+    const view = $('#view');
+    view.innerHTML = '<div class="panel rsvp"><p class="muted">Cargando…</p></div>';
+    let info = await api.rsvpInfo(token || '');
+    let saved = false;
+    if (!info.error && SIGNUP_STATUS[want] && info.open && info.answer !== want) {
+      info = await api.rsvpSet(token, want);
+      saved = !info.error;
+    } else if (!info.error && SIGNUP_STATUS[want] && info.answer === want) saved = true;
+    if (info.error) {
+      view.innerHTML = `<div class="panel rsvp"><h2>⚠️ No se pudo</h2><p>${esc(info.error)}</p>
+        <a class="btn" href="${esc(SITE_URL())}#/inicio">Ir al Raid Planner</a></div>`;
+      return;
+    }
+    const d = new Date(info.starts_at);
+    const st = SIGNUP_STATUS[info.answer];
+    const msg = !st ? 'Todavía no respondes.'
+      : info.answer === 'voy' && info.wait ? `⏳ La raid está llena: quedaste <b>#${info.wait} en la lista de espera</b>. Si alguien se baja, entras automáticamente.`
+      : info.answer === 'voy' ? `✅ <b>¡Confirmado!</b> Te esperamos. Van ${info.going} de ${info.size}.`
+      : info.answer === 'tal_vez' ? '🤔 Quedaste como <b>Tal vez</b>. Cuando sepas, confirma con uno de los botones.'
+      : '❌ Quedaste como <b>No puedo</b>. ¡Gracias por avisar!';
+    view.innerHTML = `<div class="panel rsvp">
+      <p class="muted small" style="margin:0">Hola, ${esc(info.name || 'jugador')} 👋</p>
+      <h1 style="margin:4px 0">${esc(info.title)}</h1>
+      <p class="muted">🗓️ ${esc(fmtLongDate(d))} · 🕘 ${hm(d)}${info.instance && info.instance !== info.title ? ' · 🏰 ' + esc(info.instance) : ''}</p>
+      <div class="rsvp-state${saved ? ' saved' : ''}">${msg}</div>
+      ${info.open ? `<p class="muted small" style="margin:14px 0 6px">${st ? '¿Cambió algo? Elige otra respuesta:' : '¿Vas?'}</p>
+        <div class="signup-btns">${Object.entries(SIGNUP_STATUS).map(([k, x]) => `<button class="btn su-${k}${info.answer === k ? ' active' : ''}" data-rsvp="${k}">${x.icon} ${x.label}</button>`).join('')}</div>`
+        : '<p class="muted small" style="margin-top:14px">Esta raid ya empezó o no está abierta: ya no se puede cambiar la respuesta.</p>'}
+      <p style="margin:16px 0 0"><a class="small" href="${esc(SITE_URL())}#/raid/${esc(info.raid_id)}">Ver la raid completa en el Raid Planner ›</a></p>
+    </div>`;
+    view.querySelectorAll('[data-rsvp]').forEach((b) => b.addEventListener('click', () => {
+      view.querySelectorAll('[data-rsvp]').forEach((x) => { x.disabled = true; });
+      location.hash = `#/c/${token}/${b.dataset.rsvp}`;
+    }));
   }
 
   async function openConfirmRequest(raidId) {
@@ -1673,6 +1785,12 @@
     ].filter(Boolean).join('\n');
     const waUrl = (t, num = '') => `https://wa.me/${num}?text=${encodeURIComponent(t)}`;
     const withPhone = ask.filter((u) => phone[u]).length;
+    // Enlaces personales de un toque (Voy / Tal vez / No puedo) para cada jugador
+    let tokens = {};
+    if (ask.length) {
+      try { tokens = await api.rsvpLinks(raidId, ask); } catch (e) { toast(errMsg(e), 'error'); }
+    }
+    const personal = (u) => confirmPersonalText(r, nameOf(u), tokens[u]);
 
     openModal(`
       <h2>✋ Pedir confirmación</h2>
@@ -1693,10 +1811,14 @@
         return `<div class="cf-row">
           <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span> ` : ''}<span class="muted small">${esc(pById[u].display_name)}</span>
             <span class="badge">${st ? st.icon + ' ' + st.label : '⏳ Sin responder'}</span></div>
-          ${phone[u] ? `<a class="btn small wa-btn cf-send" href="${esc(waUrl(confirmPersonalText(r, nameOf(u)), phone[u]))}" target="_blank" rel="noopener">📲 Enviar</a>`
-            : '<span class="muted small" title="Todavía no guarda su WhatsApp en su perfil">WhatsApp no habilitado</span>'}
+          <div class="btn-row">
+            ${phone[u] ? `<a class="btn small wa-btn cf-send" href="${esc(waUrl(personal(u), phone[u]))}" target="_blank" rel="noopener">📲 Enviar</a>`
+              : '<span class="muted small" title="Todavía no guarda su WhatsApp en su perfil">Sin WhatsApp</span>'}
+            <button type="button" class="btn small cf-copy1" data-u="${esc(u)}" title="Copia su mensaje con los enlaces, para mandarlo por Discord u otro chat">📋</button>
+          </div>
         </div>`; }).join('')}</div>
-      <p class="muted small" style="margin:8px 0 0">${withPhone} de ${ask.length} tienen WhatsApp habilitado. Cada jugador lo agrega en <b>Mi perfil → 📱 Mi WhatsApp</b>.</p>`}
+      <p class="muted small" style="margin:8px 0 0">Cada mensaje trae 3 enlaces personales (✅ Voy · 🤔 Tal vez · ❌ No puedo): el jugador toca uno y queda inscrito, sin iniciar sesión.
+        ${withPhone} de ${ask.length} tienen WhatsApp habilitado (se agrega en <b>Mi perfil → 📱 Mi WhatsApp</b>); a los demás puedes copiarles el mensaje con 📋.</p>`}
       <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cerrar</button></div>`, async () => false);
 
     const ta = $('#cf-group');
@@ -1711,6 +1833,10 @@
       dBtn.disabled = true;
       try { await sendDiscord(ta.value); toast('Aviso enviado a Discord', 'ok'); } catch (e) { toast(errMsg(e), 'error'); } finally { dBtn.disabled = false; }
     });
+    modalForm.querySelectorAll('.cf-copy1').forEach((b) => b.addEventListener('click', async () => {
+      const t = personal(b.dataset.u);
+      try { await navigator.clipboard.writeText(t); toast('Mensaje copiado con sus enlaces', 'ok'); } catch (_) { prompt('Copia el mensaje:', t); }
+    }));
     modalForm.querySelectorAll('.cf-send').forEach((a) => a.addEventListener('click', () => {
       setTimeout(() => { a.textContent = '✓ Enviado'; a.classList.add('sent'); }, 200);
     }));
