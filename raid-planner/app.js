@@ -282,6 +282,7 @@
     if (!Array.isArray(d.soft_reserves)) d.soft_reserves = []; // Fase 9
     if (!Array.isArray(d.loot)) d.loot = demoLootSeed(d); // Mejoras: botín y DKP
     if (!d.settings) d.settings = { discord_webhook: null, dkp_enabled: 'true' };
+    if (!Array.isArray(d.contacts)) d.contacts = [{ user_id: 'u3', whatsapp: '56911111111' }]; // WhatsApp de ejemplo
     const save =() => { try { localStorage.setItem(DEMO_KEY, JSON.stringify(d)); } catch (_) { /* sin almacenamiento */ } };
     const clone = (x) => JSON.parse(JSON.stringify(x));
     const sortChars = (a, b) => (b.is_main - a.is_main) || a.name.localeCompare(b.name);
@@ -463,6 +464,17 @@
         d.core_members = d.core_members.filter((x) => !(x.core_id === coreId && x.character_id === charId)); save();
       },
       async listStats() { return demoStats(); },
+      // ----- WhatsApp de los jugadores (privado: dueño y líderes) -----
+      async getContact(userId) {
+        if (userId !== d.currentUserId && !demoIsLeader()) return null;
+        const c = d.contacts.find((x) => x.user_id === userId); return c ? clone(c) : null;
+      },
+      async listContacts() { return clone(d.contacts.filter((x) => demoIsLeader() || x.user_id === d.currentUserId)); },
+      async saveContact(whatsapp) {
+        d.contacts = d.contacts.filter((x) => x.user_id !== d.currentUserId);
+        if (whatsapp) d.contacts.push({ user_id: d.currentUserId, whatsapp, updated_at: new Date().toISOString() });
+        save();
+      },
       // ----- Ajustes del clan -----
       async getSettings() {
         const s = clone(d.settings);
@@ -603,6 +615,19 @@
         must(await sb.from('core_members').delete().eq('core_id', coreId).eq('character_id', charId));
       },
       async listStats() { return must(await sb.from('player_stats').select('*')); },
+      // ----- WhatsApp de los jugadores (privado: dueño y líderes) -----
+      async getContact(userId) {
+        const { data, error } = await sb.from('contacts').select('*').eq('user_id', userId).maybeSingle();
+        return error ? null : data;
+      },
+      async listContacts() {
+        const { data, error } = await sb.from('contacts').select('user_id,whatsapp');
+        return error ? [] : data;
+      },
+      async saveContact(whatsapp) {
+        if (!whatsapp) { must(await sb.from('contacts').delete().eq('user_id', S.uid)); return; }
+        must(await sb.from('contacts').upsert({ user_id: S.uid, whatsapp, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }));
+      },
       // ----- Ajustes del clan -----
       async getSettings() {
         const { data, error } = await sb.from('clan_settings').select('key,value');
@@ -1074,6 +1099,7 @@
       <div class="btn-row">
         ${btn('anuncio', '📢 Anuncio')}
         ${r.status === 'programada' ? btn('recordatorio', '⏰ Recordatorio') : ''}
+        ${r.status === 'programada' ? `<button class="btn wa-btn" data-action="confirm-req" data-id="${esc(r.id)}">✋ Pedir confirmación</button>` : ''}
         ${ctx.attendance.length ? btn('asistencia', '✅ Asistencia') : ''}
       </div>
       <p class="muted small" style="margin:8px 0 0">${discordOn() ? 'Revisa el mensaje y envíalo por WhatsApp (tú eliges el grupo) o directo al canal de Discord.' : 'Abre WhatsApp con el mensaje ya escrito; tú eliges el grupo y lo envías.'}${ctx.attendance.length ? '' : ' El mensaje de asistencia aparece cuando la marques.'}</p>
@@ -1162,6 +1188,102 @@
     lines.push(`Suplentes: ${waList(members.filter((m) => !m.group_no).map(nm))}`);
     lines.push(`${SITE_URL()}#/core/${core.id}`);
     return lines.join('\n');
+  }
+
+  // =================================================================
+  //  PEDIR CONFIRMACIÓN DE ASISTENCIA (WhatsApp al grupo y uno por uno)
+  // =================================================================
+  const waDigits = (s) => String(s || '').replace(/\D/g, '');
+  const fmtPhone = (digits) => '+' + digits;
+  // Valida lo que escribe el jugador: con código de país, 8 a 15 dígitos
+  function parsePhone(text) {
+    const raw = String(text || '').trim();
+    const digits = waDigits(raw.replace(/^00/, ''));
+    if (!digits) return { digits: null };
+    if (!raw.startsWith('+') && !raw.startsWith('00') && digits.length <= 9) {
+      return { error: 'Agrega el código de país al inicio (Chile: +56, Argentina: +54, México: +52, Perú: +51…).' };
+    }
+    if (digits.length < 8 || digits.length > 15) return { error: 'Ese número no parece válido. Ejemplo: +56 9 1234 5678' };
+    return { digits };
+  }
+
+  function confirmPersonalText(r, name) {
+    const d = new Date(r.starts_at);
+    return [
+      `Hola ${name} 👋`,
+      `¿Vas a la raid *${r.title}*${r.instance && r.instance !== r.title ? ' – ' + r.instance : ''}? Es ${dayWord(d)} a las ${hm(d)}.`,
+      `Confirma aquí (✅ Voy / 🤔 Tal vez / ❌ No puedo): ${SITE_URL()}#/raid/${r.id}`,
+    ].join('\n');
+  }
+
+  async function openConfirmRequest(raidId) {
+    const r = await api.getRaid(raidId);
+    if (!r) return toast('Raid no encontrada', 'error');
+    const [profiles, chars, signups, contacts, members] = await Promise.all([api.listProfiles(), api.listCharacters(),
+      api.listSignups(raidId), api.listContacts(), r.core_id ? api.listCoreMembers(r.core_id) : Promise.resolve([])]);
+    const pById = byId(profiles), cById = byId(chars);
+    const mainByUser = {}; chars.forEach((c) => { if (c.is_main) mainByUser[c.user_id] = c; });
+    const ctx = { pById, cById, mainByUser };
+    const phone = Object.fromEntries(contacts.map((c) => [c.user_id, c.whatsapp]));
+    const signupOf = Object.fromEntries(signups.map((s) => [s.user_id, s]));
+    // A quién preguntar: los del core (o todo el clan si la raid es abierta) que no respondieron, más los "Tal vez"
+    const pool = r.core_id
+      ? [...new Set(members.map((m) => cById[m.character_id] && cById[m.character_id].user_id).filter(Boolean))]
+      : profiles.map((p) => p.id);
+    const noAnswer = pool.filter((u) => !signupOf[u] && pById[u]);
+    const maybe = signups.filter((s) => s.status === 'tal_vez' && pById[s.user_id]).map((s) => s.user_id);
+    const ask = [...noAnswer, ...maybe];
+    const nameOf = (u) => waName(u, ctx, signupOf[u] && signupOf[u].character_id);
+    const d = new Date(r.starts_at);
+    const groupText = [
+      `✋ Confirmen asistencia: *${r.title}* es ${dayWord(d)} a las ${hm(d)}`,
+      `Sin responder: ${waList(noAnswer.map(nameOf))}`,
+      maybe.length ? `Tal vez: ${waList(maybe.map(nameOf))}` : null,
+      `Respondan aquí: ${SITE_URL()}#/raid/${r.id}`,
+    ].filter(Boolean).join('\n');
+    const waUrl = (t, num = '') => `https://wa.me/${num}?text=${encodeURIComponent(t)}`;
+    const withPhone = ask.filter((u) => phone[u]).length;
+
+    openModal(`
+      <h2>✋ Pedir confirmación</h2>
+      <p class="muted small" style="margin-top:0">${esc(r.title)} · ${esc(fmtLongDate(d))} a las ${hm(d)}.
+        ${ask.length ? `${ask.length} jugador${ask.length > 1 ? 'es' : ''} por confirmar.` : ''}</p>
+      ${!ask.length ? '<div class="empty">🎉 ¡Todos respondieron! No hay nadie a quien preguntar.</div>' : `
+      <h3 class="req-h">Al grupo del clan</h3>
+      <textarea id="cf-group" rows="5" class="wa-text">${esc(groupText)}</textarea>
+      <div class="btn-row" style="margin-top:8px">
+        <button type="button" class="btn small" id="cf-copy">📋 Copiar</button>
+        ${discordOn() ? '<button type="button" class="btn small discord" id="cf-discord">💬 Enviar a Discord</button>' : ''}
+        <a class="btn small wa-btn" id="cf-open" href="${esc(waUrl(groupText))}" target="_blank" rel="noopener">📲 Abrir WhatsApp</a>
+      </div>
+      <h3 class="req-h">Uno por uno, a su WhatsApp</h3>
+      <div class="cf-list">${ask.map((u) => {
+        const st = signupOf[u] ? SIGNUP_STATUS[signupOf[u].status] : null;
+        const c = (signupOf[u] && cById[signupOf[u].character_id]) || mainByUser[u];
+        return `<div class="cf-row">
+          <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(c.name)}</span> ` : ''}<span class="muted small">${esc(pById[u].display_name)}</span>
+            <span class="badge">${st ? st.icon + ' ' + st.label : '⏳ Sin responder'}</span></div>
+          ${phone[u] ? `<a class="btn small wa-btn cf-send" href="${esc(waUrl(confirmPersonalText(r, nameOf(u)), phone[u]))}" target="_blank" rel="noopener">📲 Enviar</a>`
+            : '<span class="muted small" title="Todavía no guarda su WhatsApp en su perfil">sin número</span>'}
+        </div>`; }).join('')}</div>
+      <p class="muted small" style="margin:8px 0 0">${withPhone} de ${ask.length} tienen su número guardado. Cada jugador lo agrega en <b>Mi perfil → 📱 Mi WhatsApp</b>.</p>`}
+      <div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Cerrar</button></div>`, async () => false);
+
+    const ta = $('#cf-group');
+    if (!ta) return;
+    ta.addEventListener('input', () => { $('#cf-open').href = waUrl(ta.value); });
+    $('#cf-copy').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(ta.value); } catch (_) { ta.select(); document.execCommand('copy'); }
+      toast('Mensaje copiado', 'ok');
+    });
+    const dBtn = $('#cf-discord');
+    if (dBtn) dBtn.addEventListener('click', async () => {
+      dBtn.disabled = true;
+      try { await sendDiscord(ta.value); toast('Aviso enviado a Discord', 'ok'); } catch (e) { toast(errMsg(e), 'error'); } finally { dBtn.disabled = false; }
+    });
+    modalForm.querySelectorAll('.cf-send').forEach((a) => a.addEventListener('click', () => {
+      setTimeout(() => { a.textContent = '✓ Enviado'; a.classList.add('sent'); }, 200);
+    }));
   }
 
   const WA_TITLES = { anuncio: '📢 Anuncio de raid', recordatorio: '⏰ Recordatorio', asistencia: '✅ Asistencia', core: '🏰 Core publicado' };
@@ -2324,9 +2446,9 @@
 
   // ---------- Perfil ----------
   async function viewProfile(id) {
-    const [p, chars, st, history, adjustments, profiles, loot, allChars, allRaids] = await Promise.all([api.getProfile(id), api.listCharacters(id),
+    const [p, chars, st, history, adjustments, profiles, loot, allChars, allRaids, contact] = await Promise.all([api.getProfile(id), api.listCharacters(id),
       api.getStats(id), api.listAttendanceByUser(id), api.listAdjustments(id), api.listProfiles(), api.listLoot({ userId: id }), api.listCharacters(),
-      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z')]);
+      api.listRaids('2000-01-01T00:00:00Z', '2100-01-01T00:00:00Z'), api.getContact(id)]);
     const pById = byId(profiles);
     history.sort((a, b) => ((b.raid && b.raid.starts_at) || '').localeCompare((a.raid && a.raid.starts_at) || ''));
     if (!p) {
@@ -2350,6 +2472,18 @@
         <div class="panel-head"><h2>Estadísticas</h2></div>
         ${statsHtml(st)}
       </div>
+
+      ${own ? `<div class="panel">
+        <div class="panel-head"><h2>📱 Mi WhatsApp</h2>${contact ? '<span class="badge st-completada">✓ Guardado</span>' : '<span class="badge">Sin número</span>'}</div>
+        <p class="muted small" style="margin-top:0">Para que los líderes te pidan confirmar las raids directo a tu WhatsApp. 🔒 Solo lo ven tú y los líderes.</p>
+        <div class="sr-add">
+          <input id="my-wa" inputmode="tel" autocomplete="tel" maxlength="22" placeholder="+56 9 1234 5678" value="${contact ? esc(fmtPhone(contact.whatsapp)) : ''}">
+          <button class="btn primary" data-action="save-wa">Guardar</button>
+          ${contact ? '<button class="btn danger" data-action="del-wa">Quitar</button>' : ''}
+        </div>
+        <p class="small muted" id="wa-msg" style="margin:6px 0 0">Escríbelo con el código de país (Chile +56, Argentina +54, México +52, Perú +51…).</p>
+      </div>` : contact ? `<div class="panel"><div class="panel-head"><h2>📱 WhatsApp</h2>
+        <a class="btn small wa-btn" href="https://wa.me/${esc(contact.whatsapp)}" target="_blank" rel="noopener">📲 ${esc(fmtPhone(contact.whatsapp))}</a></div></div>` : ''}
 
       <div class="panel">
         <div class="panel-head">
@@ -2970,6 +3104,21 @@
         case 'close-modal': closeModal(); break;
         case 'wa':         openWhatsApp(el.dataset.kind); break;
         case 'install':    await installApp(); break;
+        case 'confirm-req': await openConfirmRequest(id); break;
+        case 'save-wa': {
+          const res = parsePhone($('#my-wa').value);
+          if (res.error) { $('#wa-msg').textContent = '⚠️ ' + res.error; return; }
+          await api.saveContact(res.digits);
+          toast(res.digits ? 'WhatsApp guardado' : 'WhatsApp quitado', 'ok');
+          pendingRefresh = false;
+          route();
+          break;
+        }
+        case 'del-wa':
+          await api.saveContact(null);
+          toast('WhatsApp quitado', 'ok');
+          route();
+          break;
         // ----- Botín -----
         case 'loot-add':    await openLootForm({ raidId: el.dataset.raid || null }); break;
         case 'loot-edit':   await openLootForm({ id }); break;
