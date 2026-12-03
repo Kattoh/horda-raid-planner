@@ -40,13 +40,70 @@
   // el admin los escribe en Ajustes; mientras tanto se usan "Jefe 1, Jefe 2…".
   const numbered = (n) => Array.from({ length: n }, (_, i) => `Jefe ${i + 1}`);
   const DEFAULT_BOSSES = { tumulo: numbered(8), hyjal: numbered(13), ony: ['Onyxia'] };
-  const bossesOf = (raidId) => {
+  const customBosses = (raidId) => {
     try {
       const b = JSON.parse((S.settings && S.settings.bosses) || '{}')[raidId];
       if (Array.isArray(b) && b.length) return b;
     } catch (_) { /* ajuste mal escrito: se usan los de siempre */ }
+    return null;
+  };
+  // Nombres: los que escribió el admin; si no, los del diario de Blizzard; si no, "Jefe 1, Jefe 2…"
+  const bossesOf = (raidId) => {
+    const custom = customBosses(raidId);
+    if (custom) return custom;
+    const j = journalFor(raidId);
+    if (j && j.encounters.length) return j.encounters.map((e) => (e.name && (e.name.es || e.name.en)) || `Jefe ${e.id}`);
     return DEFAULT_BOSSES[raidId] || [];
   };
+
+  // ---------- Diario de mazmorras de Blizzard (qué jefe suelta cada ítem) ----------
+  const JOURNAL_KEY = 'raidplanner_journal_v1';
+  let journalData = null;
+  try {
+    const c = JSON.parse(localStorage.getItem(JOURNAL_KEY) || 'null');
+    if (c && Date.now() - c.at < 86400000) journalData = c.data;
+  } catch (_) { /* sin almacenamiento */ }
+  async function loadJournal(force = false) {
+    if (journalData && !force) return journalData;
+    try {
+      const data = await api.journal();
+      if (data && Array.isArray(data.raids)) {
+        journalData = data;
+        try { localStorage.setItem(JOURNAL_KEY, JSON.stringify({ at: Date.now(), data })); } catch (_) { /* sin almacenamiento */ }
+      }
+    } catch (_) { /* sin diario: se usan los nombres de Ajustes */ }
+    return journalData;
+  }
+  function journalFor(raidId) {
+    const fr = FOREVER_RAIDS.find((x) => x.id === raidId);
+    if (!fr || !journalData) return null;
+    const names = [norm(fr.name), norm(fr.en)];
+    return journalData.raids.find((r) => r.name && (names.includes(norm(r.name.es || '')) || names.includes(norm(r.name.en || '')))) || null;
+  }
+  // Jefe que suelta un ítem, con el nombre que usa la web para esa raid
+  function bossForItem(raidId, itemId) {
+    const j = journalFor(raidId);
+    if (!j) return null;
+    const i = j.encounters.findIndex((e) => e.items.includes(itemId));
+    if (i < 0) return null;
+    const names = bossesOf(raidId), e = j.encounters[i];
+    const byName = names.find((n) => [norm(e.name.es || ''), norm(e.name.en || '')].includes(norm(n)));
+    if (byName) return byName;
+    return names.length === j.encounters.length ? names[i] : null;   // nombres propios del admin, en el mismo orden
+  }
+  // Al cargar botín de una raid: marca solos los jefes que soltaron esos ítems
+  async function autoMarkBosses(raidId, itemIds) {
+    if (!isLeader()) return [];
+    const r = await api.getRaid(raidId);
+    const fr = r && raidByName(r.instance);
+    if (!fr) return [];
+    await loadJournal();
+    const killed = new Set((await api.listBossKills(raidId)).map((k) => k.boss));
+    const found = [...new Set(itemIds.map((id) => bossForItem(fr.id, id)).filter(Boolean))].filter((b) => !killed.has(b));
+    for (const b of found) await api.setBossKill(raidId, fr.id, b, true);
+    if (found.length) toast(`☠️ Jefes marcados solos por el botín: ${found.join(', ')}`, 'ok');
+    return found;
+  }
   // Reinicio semanal de las raids (servidores de América: martes 15:00 UTC)
   const lastReset = (now = new Date()) => {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 15));
@@ -770,6 +827,12 @@
         // Demo: nombres de ejemplo en los dos idiomas
         return Object.fromEntries(ids.map((id) => [id, { es: null, en: `Example item ${id}` }]));
       },
+      async journal() {
+        // Demo: un diario de ejemplo (los ítems de demostración los suelta el "Jefe 1" de cada raid)
+        return { raids: FOREVER_RAIDS.map((fr, k) => ({ id: k + 1, name: { es: fr.name, en: fr.en },
+          encounters: DEFAULT_BOSSES[fr.id].map((b, i) => ({ id: k * 100 + i, name: { es: b, en: b },
+            items: i === 0 ? [18814, 19019, 17076, 16800, ...d.loot.map((x) => x.item_id)] : [] })) })) };
+      },
       async wowheadList(path) {
         const data = await this.wowtbcList(path);
         Object.values(data.phases[0].slots).forEach((l) => l.forEach((it, k) => { it.rank = ['BiS', 'Muy bueno', 'Bueno'][k]; it.delta = 0; it.id += 50000; it.name += ' (Wowhead)'; }));
@@ -1121,6 +1184,11 @@
         if (error || !data || !data.names) throw new Error('No se pudieron traducir los nombres.');
         return data.names;
       },
+      async journal() {
+        const { data, error } = await sb.functions.invoke('armory', { body: { journal: true, region: CFG.REGION || 'us' } });
+        if (error || !data || data.error) return null;
+        return data;
+      },
       async wowheadList(path) {
         const { data, error } = await sb.functions.invoke('armory', { body: { wowhead: path } });
         if (error) throw new Error('No se pudo conectar con Wowhead.');
@@ -1168,7 +1236,10 @@
   // =================================================================
   const S = { uid: null, me: null, settings: {} };
   const dkpOn = () => S.settings.dkp_enabled === 'true';
-  const loadSettings = async () => { S.settings = (await api.getSettings().catch(() => null)) || {}; };
+  const loadSettings = async () => {
+    S.settings = (await api.getSettings().catch(() => null)) || {};
+    if (!journalData) loadJournal();   // en segundo plano: nombres reales de los jefes
+  };
 
   async function boot() {
     document.title = (CFG.CLAN_NAME || 'Clan') + ' · Raid Planner';
@@ -2484,6 +2555,7 @@
         }
         await api.addLoot([{ ...row, item_id: parsed.id, item_name: name, item_quality: quality, item_icon: icon, source: 'manual' }]);
         toast(`Registrado: ${name} → ${fullName(c)}`, 'ok');
+        if (row.raid_id) await autoMarkBosses(row.raid_id, [parsed.id]).catch(() => []);
       }
       route();
     });
@@ -2625,6 +2697,7 @@
         msg.textContent = 'Guardando…';
         const n = await api.addLoot(toInsert);
         toast(n === toInsert.length ? `Se importaron ${n} ítems` : `Se importaron ${n} ítems (${toInsert.length - n} ya estaban)`, 'ok');
+        await autoMarkBosses(raid.id, toInsert.map((x) => x.item_id)).catch(() => []);
         route();
       });
       $('#gi-back').addEventListener('click', () => step1(text));
@@ -2685,7 +2758,9 @@
       <div class="panel">
         <div class="panel-head"><h2>⚔️ Jefes de cada raid</h2></div>
         <p class="muted" style="margin-top:0">Se usan para marcar los jefes derrotados en cada raid y para el “Progreso del clan” en Inicio.
-          Blizzard todavía no publica todos los nombres (las raids abren el 9 de diciembre): cuando los sepas, escríbelos aquí, <b>uno por línea y en orden</b>.</p>
+          ${FOREVER_RAIDS.some((fr) => journalFor(fr.id)) ? 'Los nombres vienen solos del diario de mazmorras de Blizzard, y con él la web sabe qué jefe suelta cada ítem: al cargar el botín de una raid, los jefes se marcan solos.'
+            : 'Blizzard todavía no publica los jefes en su diario de mazmorras (las raids abren el 9 de diciembre). Cuando lo haga, los nombres aparecerán solos aquí y los jefes se marcarán solos al cargar el botín.'}
+          Si quieres otros nombres, escríbelos <b>uno por línea y en el mismo orden</b>.</p>
         <div class="form-grid">${FOREVER_RAIDS.map((fr) => `<div class="field"><label for="boss-${fr.id}">${fr.icon} ${esc(fr.name)}</label>
           <textarea id="boss-${fr.id}" data-raid="${fr.id}" class="boss-ta" rows="${Math.min(14, Math.max(3, bossesOf(fr.id).length + 1))}">${esc(bossesOf(fr.id).join('\n'))}</textarea></div>`).join('')}</div>
         <p class="muted small">⚠️ Si cambias el nombre de un jefe que ya fue marcado, ese registro anterior deja de contarse.</p>
