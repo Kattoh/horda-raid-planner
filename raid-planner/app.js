@@ -583,6 +583,7 @@
         d.settings[key] = value; save();
       },
       // ----- Fiabilidad (en la demo se calcula aquí; sin historial de bajas) -----
+      async listBench() { return [{ user_id: 'u4', bench: 2 }]; },   // demo: Valeera se quedó 2 veces en la banca
       async listReliability() {
         const done = new Set(d.raids.filter((r) => r.status === 'completada').map((r) => r.id));
         return d.profiles.map((p) => {
@@ -963,6 +964,10 @@
           { key, value, is_public: key !== 'discord_webhook', updated_at: new Date().toISOString() }, { onConflict: 'key' }));
       },
       // ----- Fiabilidad -----
+      async listBench() {
+        const { data, error } = await sb.from('bench_scores').select('*').gt('bench', 0);
+        return error ? [] : data;
+      },
       async listReliability() {
         const { data, error } = await sb.from('player_reliability').select('*');
         return error ? [] : data;   // si falta la migración, sin datos
@@ -1238,6 +1243,7 @@
   const dkpOn = () => S.settings.dkp_enabled === 'true';
   const loadSettings = async () => {
     S.settings = (await api.getSettings().catch(() => null)) || {};
+    S.bench = Object.fromEntries(((await api.listBench().catch(() => [])) || []).map((x) => [x.user_id, x.bench]));
     if (!journalData) loadJournal();   // en segundo plano: nombres reales de los jefes
   };
 
@@ -1384,6 +1390,12 @@
     document.querySelectorAll('#nav a[data-route]').forEach((a) => {
       a.classList.toggle('active', a.dataset.route === name);
     });
+    const more = $('#navMore');
+    if (more) {
+      more.classList.remove('open');
+      $('#navMoreBtn').setAttribute('aria-expanded', 'false');
+      $('#navMoreBtn').classList.toggle('active', !!more.querySelector('a.active'));
+    }
     $('#nav').classList.remove('open');
     $('#menuBtn').setAttribute('aria-expanded', 'false');
   }
@@ -1410,6 +1422,8 @@
         case 'bis':        return parts[1] ? await viewBisChar(parts[1]) : await viewBisAll();
         case 'ajustes':    return await viewSettings();
         case 'banco':      return await viewBank();
+        case 'guia':       return viewGuide();
+        case 'estadisticas': return await viewStats();
         case 'postular':   return renderApply();
         case 'postulaciones': return await viewApplications();
         default:           location.hash = '#/inicio';
@@ -1431,10 +1445,13 @@
   // Tamaño de una raid: el de su core o el de la raid de Forever
   const raidSize = (r, core) => (core && core.size) || (raidByName(r && r.instance) || {}).size || 40;
   // Confirmados y lista de espera, por orden de llegada al marcar "Voy" (igual que en la base de datos)
+  // Con rotación justa (Ajustes), primero quien se quedó más veces en la banca; igual que raid_lineup() en la base de datos
+  const fairBench = () => S.settings.fair_bench !== 'false';
+  const benchOf = (uid) => (fairBench() && S.bench ? S.bench[uid] || 0 : 0);
   function splitGoing(signups, size) {
     const key = (s) => String(s.voy_at || s.updated_at || '');
     const voy = signups.filter((s) => s.status === 'voy')
-      .sort((a, b) => key(a).localeCompare(key(b)) || String(a.user_id).localeCompare(String(b.user_id)));
+      .sort((a, b) => benchOf(b.user_id) - benchOf(a.user_id) || key(a).localeCompare(key(b)) || String(a.user_id).localeCompare(String(b.user_id)));
     return { going: voy.slice(0, size), waiting: voy.slice(size) };
   }
 
@@ -1667,7 +1684,8 @@
       const c = charOf(s), p = pById[s.user_id];
       return `<div class="signup-row">
         <div>${c ? `<span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span>` : ''}
-          <a class="muted small" href="#/perfil/${esc(s.user_id)}">${esc(p ? p.display_name : 'Jugador')}</a></div>
+          <a class="muted small" href="#/perfil/${esc(s.user_id)}">${esc(p ? p.display_name : 'Jugador')}</a>
+          ${s.status === 'voy' && benchOf(s.user_id) ? `<span class="bench-tag" title="Se quedó ${benchOf(s.user_id)} ${benchOf(s.user_id) === 1 ? 'vez' : 'veces'} en la banca en los últimos 60 días: tiene prioridad">🪑 ${benchOf(s.user_id)}</span>` : ''}</div>
         ${s.comment ? `<div class="small muted">💬 ${esc(s.comment)}</div>` : ''}
       </div>`;
     };
@@ -1794,7 +1812,7 @@
       ${chars.length ? (missing.length
         ? `<div class="warnings comp-warn">⚠️ Falta para la raid:<ul>${missing.map((u) => `<li><b>${esc(u.cls.join(' o '))}</b>: ${esc(u.txt)}</li>`).join('')}</ul></div>`
         : '<div class="ok-note">✓ Están todas las clases clave (buffs y utilidades).</div>') : ''}
-      <p class="muted small" style="margin:6px 0 0">Objetivo para ${size}: ${t.tanque} tanques, ${t.sanador} sanadores y ${t.dps} DPS (orientativo). Solo cuenta a quienes van, no la lista de espera.</p>
+      <p class="muted small" style="margin:6px 0 0"><a href="#/guia">📖 Qué aporta cada clase</a> · Objetivo para ${size}: ${t.tanque} tanques, ${t.sanador} sanadores y ${t.dps} DPS (orientativo). Solo cuenta a quienes van, no la lista de espera.</p>
     </div>`;
   }
 
@@ -2756,6 +2774,14 @@
       </div>
 
       <div class="panel">
+        <div class="panel-head"><h2>🪑 Rotación justa de suplentes</h2>
+          ${fairBench() ? '<span class="badge st-completada">✓ Activada</span>' : '<span class="badge">Desactivada</span>'}</div>
+        <p class="muted" style="margin-top:0">Cuando una raid se llena, entra primero quien se quedó <b>más veces en la banca</b> (lista de espera de raids completadas)
+          en los últimos 60 días; entre iguales, el que se anotó antes. Si alguien con prioridad desplaza a otro, al desplazado le llega un aviso al celular.</p>
+        <button class="btn ${fairBench() ? '' : 'primary'}" data-action="toggle-bench">${fairBench() ? 'Desactivar (volver a orden de llegada)' : 'Activar rotación justa'}</button>
+      </div>
+
+      <div class="panel">
         <div class="panel-head"><h2>⚔️ Jefes de cada raid</h2></div>
         <p class="muted" style="margin-top:0">Se usan para marcar los jefes derrotados en cada raid y para el “Progreso del clan” en Inicio.
           ${FOREVER_RAIDS.some((fr) => journalFor(fr.id)) ? 'Los nombres vienen solos del diario de mazmorras de Blizzard, y con él la web sabe qué jefe suelta cada ítem: al cargar el botín de una raid, los jefes se marcan solos.'
@@ -2950,6 +2976,8 @@
     if (!isLeader()) return;
     const n = (await api.listApplications().catch(() => [])).filter((x) => x.status === 'pendiente').length;
     a.innerHTML = `📝 Postulaciones${n ? ` <span class="nav-count">${n}</span>` : ''}`;
+    const mc = $('#moreCount');
+    if (mc) { mc.hidden = !n; mc.textContent = n; }
   }
 
   async function appAction(action, el) {
@@ -3201,6 +3229,364 @@
         return viewBank();
       default:
     }
+  }
+
+  // =================================================================
+  //  GUÍA DE CLASES: qué aporta cada clase al grupo y quién quita qué
+  //  (Basado en las clases de Classic; si Forever cambia algo, se edita aquí)
+  // =================================================================
+  const ICON = (n) => `https://wow.zamimg.com/images/wow/icons/medium/${n}.jpg`;
+  // tipo: grupo = a tu grupo de 5 · raid = a quien lo pidas (o a toda la raid) · enemigo = debuff al jefe · util = utilidad
+  const GUIDE_BUFFS = {
+    'Guerrero': [
+      ['ability_warrior_battleshout', 'Grito de batalla', 'Más poder de ataque para todo su grupo.', 'grupo'],
+      ['ability_warrior_sunder', 'Hender armadura', 'Baja la armadura del jefe (hasta 5 veces): todo el daño físico pega más.', 'enemigo'],
+      ['ability_warrior_warcry', 'Grito desmoralizador', 'El jefe pega menos fuerte.', 'enemigo'],
+      ['spell_nature_thunderclap', 'Atronar', 'Los enemigos atacan más lento.', 'enemigo'],
+    ],
+    'Paladín': [
+      ['spell_holy_fistofjustice', 'Bendición de poderío', 'Más poder de ataque (guerreros, pícaros, cazadores).', 'raid'],
+      ['spell_holy_sealofwisdom', 'Bendición de sabiduría', 'Recupera maná: ideal para sanadores y casters.', 'raid'],
+      ['spell_holy_sealofsalvation', 'Bendición de salvación', 'Genera menos amenaza (todos menos los tanques).', 'raid'],
+      ['spell_magic_magearmor', 'Bendición de reyes', '+10 % a todas las estadísticas (talento).', 'raid'],
+      ['spell_holy_prayerofhealing02', 'Bendición de luz', 'Las curaciones que recibes sanan más.', 'raid'],
+      ['spell_holy_devotionaura', 'Aura de devoción', 'Más armadura para el grupo.', 'grupo'],
+      ['spell_holy_mindsooth', 'Aura de concentración', 'Los casters no se interrumpen tanto al recibir golpes.', 'grupo'],
+      ['spell_fire_sealoffire', 'Auras de resistencia', 'Resistencia a fuego, escarcha o sombras para el grupo.', 'grupo'],
+    ],
+    'Cazador': [
+      ['ability_trueshot', 'Aura de disparo certero', 'Más poder de ataque para el grupo (talento).', 'grupo'],
+      ['spell_nature_protectionformnature', 'Aspecto de lo salvaje', 'Resistencia a la naturaleza para el grupo.', 'grupo'],
+      ['ability_hunter_snipershot', 'Marca del cazador', 'Más poder de ataque a distancia contra el jefe.', 'enemigo'],
+      ['spell_nature_drowsy', 'Disparo tranquilizante', 'Quita el frenesí o la furia de un jefe.', 'util'],
+    ],
+    'Pícaro': [
+      ['ability_kick', 'Patada', 'Interrumpe hechizos enemigos.', 'util'],
+      ['ability_warrior_riposte', 'Exponer armadura', 'Baja la armadura del jefe (si no hay guerrero haciendo Hender).', 'enemigo'],
+    ],
+    'Sacerdote': [
+      ['spell_holy_wordfortitude', 'Palabra de poder: entereza', 'Más aguante (vida) para todos.', 'raid'],
+      ['spell_holy_divinespirit', 'Espíritu divino', 'Más espíritu: los casters recuperan más maná (talento).', 'raid'],
+      ['spell_shadow_antishadow', 'Protección contra las Sombras', 'Resistencia a las sombras para todos.', 'raid'],
+      ['spell_holy_excorcism', 'Protección contra el miedo', 'Evita un miedo (solo sacerdotes enanos).', 'raid'],
+      ['spell_holy_powerinfusion', 'Infusión de poder', 'Un caster hace más daño un rato (talento).', 'raid'],
+    ],
+    'Chamán': [
+      ['spell_nature_windfury', 'Tótem Viento Furioso', 'Ataques extra para los cuerpo a cuerpo del grupo.', 'grupo'],
+      ['spell_nature_earthbindtotem', 'Tótem Fuerza de la tierra', 'Más fuerza para el grupo.', 'grupo'],
+      ['spell_nature_invisibilitytotem', 'Tótem Gracia del aire', 'Más agilidad para el grupo.', 'grupo'],
+      ['spell_nature_manaregentotem', 'Tótem Fuente de maná', 'Recupera maná al grupo.', 'grupo'],
+      ['inv_spear_04', 'Tótem Corriente de sanación', 'Cura un poco al grupo todo el rato.', 'grupo'],
+      ['spell_nature_tremortotem', 'Tótem de temblor', 'Quita el miedo, el encanto y el sueño al grupo.', 'grupo'],
+      ['spell_nature_brilliance', 'Tótem Aire sosegado', 'El grupo genera menos amenaza.', 'grupo'],
+      ['spell_fireresistancetotem_01', 'Tótems de resistencia', 'Resistencia a fuego, escarcha o naturaleza.', 'grupo'],
+    ],
+    'Mago': [
+      ['spell_holy_magicalsentry', 'Intelecto Arcano', 'Más intelecto (maná) para todos.', 'raid'],
+      ['spell_holy_flashheal', 'Amplificar / Atenuar magia', 'Sube o baja el daño y la sanación mágica que recibes.', 'raid'],
+      ['inv_drink_18', 'Crear agua y comida', 'Comida y bebida para recuperar vida y maná.', 'util'],
+      ['spell_nature_polymorph', 'Polimorfia', 'Deja fuera de combate a un enemigo humanoide o bestia.', 'util'],
+    ],
+    'Brujo': [
+      ['spell_shadow_bloodboil', 'Pacto de sangre', 'Más aguante para el grupo (con el diablillo).', 'grupo'],
+      ['inv_stone_04', 'Piedra de salud', 'Una cura instantánea para cada jugador.', 'raid'],
+      ['spell_shadow_soulgem', 'Piedra de alma', 'Permite revivir a alguien (normalmente a un sanador).', 'raid'],
+      ['spell_shadow_twilight', 'Ritual de invocación', 'Trae a los que faltan hasta la raid.', 'util'],
+      ['spell_shadow_chilltouch', 'Maldición de los elementos', 'El jefe recibe más daño de fuego y escarcha.', 'enemigo'],
+      ['spell_shadow_curseofachimonde', 'Maldición de las Sombras', 'El jefe recibe más daño de sombras y arcano.', 'enemigo'],
+      ['spell_shadow_unholystrength', 'Maldición de temeridad', 'Baja la armadura del jefe.', 'enemigo'],
+    ],
+    'Druida': [
+      ['spell_nature_regeneration', 'Marca de lo Salvaje', 'Armadura, todas las estadísticas y resistencias para todos.', 'raid'],
+      ['spell_nature_thorns', 'Espinas', 'Daña a quien golpee al tanque.', 'raid'],
+      ['spell_nature_unyeildingstamina', 'Líder de la manada', 'Más golpes críticos físicos para el grupo (feral).', 'grupo'],
+      ['spell_nature_moonglow', 'Aura de lechúcico lunar', 'Más críticos de hechizos para el grupo (equilibrio).', 'grupo'],
+      ['spell_nature_lightning', 'Estimular', 'Un sanador recupera maná muy rápido.', 'raid'],
+      ['spell_nature_reincarnation', 'Renacer', 'Revive a alguien en pleno combate.', 'raid'],
+    ],
+  };
+  const GUIDE_TAGS = { grupo: ['Grupo', 'A los 5 de su grupo'], raid: ['Raid', 'A quien lo pida o a toda la raid'], enemigo: ['Al jefe', 'Debuff en el enemigo'], util: ['Utilidad', 'Ayuda en la raid'] };
+  // Quién quita qué. Cada fila: tipo, ícono del tipo, explicación, y [clase, ícono, hechizo]
+  const GUIDE_DISPELS = [
+    ['Magia', 'spell_holy_dispelmagic', 'Debuffs mágicos (azules) en tus compañeros', [
+      ['Sacerdote', 'spell_holy_dispelmagic', 'Disipar magia'], ['Paladín', 'spell_holy_renew', 'Limpiar'], ['Brujo', 'spell_nature_purge', 'Devorar magia (manáfago)']]],
+    ['Maldición', 'spell_nature_removecurse', 'Maldiciones (moradas)', [
+      ['Mago', 'spell_nature_removecurse', 'Quitar maldición menor'], ['Druida', 'spell_holy_removecurse', 'Eliminar maldición']]],
+    ['Veneno', 'spell_nature_nullifypoison', 'Venenos (verdes)', [
+      ['Druida', 'spell_nature_nullifypoison_02', 'Quitar / Suprimir veneno'], ['Paladín', 'spell_holy_purify', 'Purificar / Limpiar'],
+      ['Chamán', 'spell_nature_poisoncleansingtotem', 'Curar veneno · Tótem de limpieza de veneno']]],
+    ['Enfermedad', 'spell_holy_nullifydisease', 'Enfermedades (marrones)', [
+      ['Sacerdote', 'spell_holy_nullifydisease', 'Curar / Suprimir enfermedad'], ['Paladín', 'spell_holy_purify', 'Purificar / Limpiar'],
+      ['Chamán', 'spell_nature_diseasecleansingtotem', 'Curar enfermedad · Tótem de limpieza de enfermedades']]],
+    ['Miedo', 'spell_nature_tremortotem', 'Miedo, encanto y sueño', [
+      ['Chamán', 'spell_nature_tremortotem', 'Tótem de temblor (todo el grupo)'], ['Sacerdote', 'spell_holy_excorcism', 'Protección contra el miedo (enano, antes del miedo)'],
+      ['Guerrero', 'spell_nature_ancestralguardian', 'Furia rabiosa (solo a sí mismo)']]],
+    ['Buffs del enemigo', 'spell_nature_corrosivebreath', 'Quitar la magia o el frenesí de un jefe', [
+      ['Chamán', 'spell_nature_corrosivebreath', 'Purgar'], ['Sacerdote', 'spell_holy_dispelmagic', 'Disipar magia (ofensivo)'],
+      ['Brujo', 'spell_nature_purge', 'Devorar magia (manáfago)'], ['Cazador', 'spell_nature_drowsy', 'Disparo tranquilizante (frenesí)']]],
+  ];
+  const guideUI = { cls: '', tag: '' };
+
+  function viewGuide() {
+    const iconImg = (n, alt = '') => `<img class="g-icon" src="${ICON(n)}" alt="${esc(alt)}" decoding="async" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">`;
+    const classes = Object.keys(GUIDE_BUFFS).filter((c) => !guideUI.cls || c === guideUI.cls);
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>📖 Guía de clases</h2>
+          <div class="btn-row">
+            <select id="g-cls" aria-label="Filtrar por clase"><option value="">Todas las clases</option>
+              ${Object.keys(GUIDE_BUFFS).map((c) => `<option ${guideUI.cls === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+            <select id="g-tag" aria-label="Filtrar por tipo"><option value="">Todo lo que aportan</option>
+              ${Object.entries(GUIDE_TAGS).map(([k, [l]]) => `<option value="${k}" ${guideUI.tag === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+          </div></div>
+        <p class="muted" style="margin-top:0">Qué aporta cada clase al equipo y quién puede quitar cada tipo de efecto. Sirve para armar los grupos:
+          los buffs de <b>Grupo</b> solo llegan a los 5 de ese grupo, así que conviene repartir bien a chamanes, paladines y guerreros.</p>
+        <div class="g-legend small">${Object.entries(GUIDE_TAGS).map(([k, [l, d]]) => `<span><span class="g-tag g-${k}">${esc(l)}</span> ${esc(d)}</span>`).join('')}</div>
+        <div class="g-grid">${classes.map((c) => {
+          const list = GUIDE_BUFFS[c].filter((b) => !guideUI.tag || b[3] === guideUI.tag);
+          if (!list.length) return '';
+          return `<section class="g-card" style="--cls:${classColor(c)}">
+            <h3><span class="cls" style="--cls:${classColor(c)}">${esc(c)}</span></h3>
+            <ul>${list.map(([ic, name, desc, tag]) => `<li>${iconImg(ic, name)}
+              <div><b>${esc(name)}</b> <span class="g-tag g-${tag}">${esc(GUIDE_TAGS[tag][0])}</span><div class="muted small">${esc(desc)}</div></div></li>`).join('')}</ul>
+          </section>`;
+        }).join('')}</div>
+        <p class="muted small" style="margin:10px 0 0">Paladín y Chamán dependen de la facción en el juego clásico; en WoW Forever revisa cuáles puede usar tu hermandad.</p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>🧹 ¿Quién quita qué?</h2></div>
+        <p class="muted" style="margin-top:0">Cuando a alguien le cae un efecto malo, estas clases pueden quitarlo. El color del borde del ícono en el juego te dice el tipo.</p>
+        <div class="g-dispels">${GUIDE_DISPELS.map(([type, ic, desc, who]) => `<div class="g-disp">
+          <div class="g-disp-type">${iconImg(ic, type)}<div><b>${esc(type)}</b><div class="muted small">${esc(desc)}</div></div></div>
+          <div class="g-disp-who">${who.map(([c, wic, spell]) => `<div class="g-who">${iconImg(wic, spell)}
+            <div><span class="cls" style="--cls:${classColor(c)}"><b>${esc(c)}</b></span><div class="muted small">${esc(spell)}</div></div></div>`).join('')}</div>
+        </div>`).join('')}</div>
+      </div>`;
+    $('#g-cls').addEventListener('change', (e) => { guideUI.cls = e.target.value; viewGuide(); });
+    $('#g-tag').addEventListener('change', (e) => { guideUI.tag = e.target.value; viewGuide(); });
+  }
+
+  // =================================================================
+  //  ESTADÍSTICAS DEL CLAN (gráficos simples con barras, sin librerías)
+  // =================================================================
+  // Barras horizontales: [{label, value, max?, color?, sub?, href?}]. El valor va al final de la barra.
+  function hbarsHtml(rows, { unit = '', maxValue, empty = 'Todavía no hay datos.' } = {}) {
+    if (!rows.length) return `<p class="muted">${esc(empty)}</p>`;
+    const max = maxValue || Math.max(1, ...rows.map((r) => r.max || r.value));
+    return `<div class="hbars">${rows.map((r) => {
+      const pct = Math.max(0, Math.min(100, (100 * r.value) / (r.max || max)));
+      const tip = `${r.label}: ${r.value}${r.max ? ' de ' + r.max : ''}${unit}`;
+      return `<div class="hbar" tabindex="0" title="${esc(tip)}" aria-label="${esc(tip)}">
+        <div class="hbar-label">${r.color ? `<i class="hbar-key" style="background:${r.color}"></i>` : ''}${r.href ? `<a href="${esc(r.href)}">${esc(r.label)}</a>` : esc(r.label)}${r.sub ? ` <span class="muted small">${esc(r.sub)}</span>` : ''}</div>
+        <div class="hbar-track${r.max ? ' has-max' : ''}"><div class="hbar-fill" style="width:${pct}%;${r.color ? `background:${r.color}` : ''}"></div></div>
+        <div class="hbar-val">${esc(r.value)}${r.max ? `<span class="muted">/${esc(r.max)}</span>` : ''}${esc(unit)}</div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+  // Columnas (una serie): [{label, value, title}] con eje 0–100 %
+  function columnsHtml(cols, { unit = '%', max = 100 } = {}) {
+    if (!cols.some((c) => c.value != null)) return '<p class="muted">Todavía no hay asistencia marcada.</p>';
+    return `<div class="cols" role="img" aria-label="Asistencia por semana">
+      <div class="cols-grid"><span>${max}${unit}</span><span>${max / 2}${unit}</span><span>0</span></div>
+      <div class="cols-bars">${cols.map((c) => `<div class="col" tabindex="0" title="${esc(c.title)}" aria-label="${esc(c.title)}">
+        <div class="col-area">${c.value == null ? '<div class="col-none">—</div>'
+          : `<div class="col-fill" style="height:${Math.max(2, (100 * c.value) / max)}%"><span class="col-val">${esc(c.value)}</span></div>`}</div>
+        <div class="col-label">${esc(c.label)}</div></div>`).join('')}</div>
+    </div>`;
+  }
+  const weekStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+
+  async function viewStats() {
+    const now = new Date();
+    const [raids, att, loot, chars, profiles, kills, stats] = await Promise.all([
+      api.listRaids(new Date(now.getTime() - 365 * 86400000).toISOString(), now.toISOString()), api.listAllAttendance(), api.listLoot(),
+      api.listCharacters(), api.listProfiles(), api.listBossKills(), api.listStats()]);
+    const done = raids.filter((r) => r.status === 'completada');
+    const marked = att.filter((a) => a.status !== 'justificado');
+    const came = marked.filter((a) => a.status === 'presente' || a.status === 'tarde').length;
+    const pById = byId(profiles), cById = byId(chars);
+    const mainOf = {}; chars.forEach((c) => { if (c.is_main) mainOf[c.user_id] = c; });
+
+    // 1) Asistencia por semana (12 semanas)
+    const ws = weekStart(now);
+    const weeks = Array.from({ length: 12 }, (_, i) => { const s = new Date(ws); s.setDate(s.getDate() - 7 * (11 - i)); return s; });
+    const cols = weeks.map((s) => {
+      const e = new Date(s); e.setDate(e.getDate() + 7);
+      const rows = marked.filter((a) => a.raid && new Date(a.raid.starts_at) >= s && new Date(a.raid.starts_at) < e);
+      const ok = rows.filter((a) => a.status === 'presente' || a.status === 'tarde').length;
+      const v = rows.length ? Math.round((100 * ok) / rows.length) : null;
+      const lab = `${s.getDate()}/${s.getMonth() + 1}`;
+      return { label: lab, value: v, title: v == null ? `Semana del ${lab}: sin asistencia marcada` : `Semana del ${lab}: ${v}% de asistencia (${ok} de ${rows.length})` };
+    });
+
+    // 2) Cuántos fueron a cada raid (últimas 10 completadas)
+    const lastDone = [...done].sort((a, b) => b.starts_at.localeCompare(a.starts_at)).slice(0, 10);
+    const cores = await api.listCores();
+    const raidRows = lastDone.map((r) => ({
+      label: r.title, sub: new Date(r.starts_at).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }), href: `#/raid/${r.id}`,
+      value: att.filter((a) => a.raid_id === r.id && (a.status === 'presente' || a.status === 'tarde')).length,
+      max: raidSize(r, cores.find((c) => c.id === r.core_id)),
+    }));
+
+    // 3) Botín por clase y 4) jugadores con más botín
+    const byClass = {};
+    loot.forEach((l) => { const c = cById[l.character_id] || mainOf[l.user_id]; const k = c ? c.class : 'Sin perfil'; byClass[k] = (byClass[k] || 0) + 1; });
+    const classRows = Object.entries(byClass).sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => ({ label: k, value: v, color: CLASSES[k] ? classColor(k) : 'var(--muted)' }));
+    const byUser = {};
+    loot.filter((l) => l.user_id).forEach((l) => { byUser[l.user_id] = (byUser[l.user_id] || 0) + 1; });
+    const userRows = Object.entries(byUser).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([u, v]) => ({
+      label: mainOf[u] ? fullName(mainOf[u]) : ((pById[u] || {}).display_name || 'Jugador'), sub: mainOf[u] ? (pById[u] || {}).display_name : '',
+      value: v, color: mainOf[u] ? classColor(mainOf[u].class) : null, href: `#/perfil/${u}` }));
+
+    // 5) Jefes: veces derrotado cada uno
+    const bossRows = FOREVER_RAIDS.flatMap((fr) => bossesOf(fr.id).map((b) => ({
+      label: b, sub: fr.name, value: kills.filter((k) => k.instance === fr.id && k.boss === b).length })))
+      .filter((x) => x.value > 0).sort((a, b) => b.value - a.value).slice(0, 12);
+
+    const avgPct = marked.length ? Math.round((100 * came) / marked.length) : null;
+    const tile = (v, l, s = '') => `<div class="stat"><div class="value">${esc(v)}</div><div class="label">${esc(l)}</div>${s ? `<div class="muted small">${esc(s)}</div>` : ''}</div>`;
+    const tableHtml = (head, rows) => `<details class="stats-table"><summary class="small">Ver como tabla</summary><div class="table-wrap"><table>
+      <thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+
+    $('#view').innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>📊 Estadísticas del clan</h2><span class="muted small">Último año</span></div>
+        <div class="grid stats">
+          ${tile(done.length, 'Raids completadas')}
+          ${tile(avgPct == null ? '—' : avgPct + '%', 'Asistencia promedio', marked.length ? `${came} de ${marked.length} marcadas` : '')}
+          ${tile(loot.length, 'Ítems repartidos')}
+          ${tile(kills.length, 'Jefes derrotados', new Set(kills.map((k) => k.instance + '|' + k.boss)).size + ' distintos')}
+          ${tile(profiles.length, 'Jugadores')}
+        </div>
+      </div>
+      <div class="stats-grid">
+        <div class="panel"><div class="panel-head"><h2>Asistencia por semana</h2><span class="muted small">últimas 12</span></div>
+          ${columnsHtml(cols)}
+          ${tableHtml(['Semana', 'Asistencia'], cols.map((c) => [c.label, c.value == null ? '—' : c.value + '%']))}</div>
+        <div class="panel"><div class="panel-head"><h2>Cuántos fueron</h2><span class="muted small">últimas raids completadas</span></div>
+          ${hbarsHtml(raidRows, { empty: 'Todavía no hay raids completadas con asistencia.' })}
+          ${raidRows.length ? tableHtml(['Raid', 'Fecha', 'Fueron', 'Cupos'], raidRows.map((r) => [r.label, r.sub, r.value, r.max])) : ''}</div>
+        <div class="panel"><div class="panel-head"><h2>Botín por clase</h2><span class="muted small">${loot.length} ítems</span></div>
+          ${hbarsHtml(classRows, { empty: 'Todavía no hay botín registrado.' })}
+          ${classRows.length ? tableHtml(['Clase', 'Ítems'], classRows.map((r) => [r.label, r.value])) : ''}</div>
+        <div class="panel"><div class="panel-head"><h2>Más botín recibido</h2><span class="muted small">top 10</span></div>
+          ${hbarsHtml(userRows, { empty: 'Todavía no hay botín registrado.' })}
+          ${userRows.length ? tableHtml(['Personaje', 'Jugador', 'Ítems'], userRows.map((r) => [r.label, r.sub, r.value])) : ''}</div>
+        <div class="panel"><div class="panel-head"><h2>Jefes más derrotados</h2></div>
+          ${hbarsHtml(bossRows, { empty: 'Todavía no hay jefes marcados como derrotados.' })}
+          ${bossRows.length ? tableHtml(['Jefe', 'Raid', 'Veces'], bossRows.map((r) => [r.label, r.sub, r.value])) : ''}</div>
+        <div class="panel"><div class="panel-head"><h2>Mejor asistencia</h2><span class="muted small">top 10 por %</span></div>
+          ${hbarsHtml(stats.filter((s) => s.asistencia_pct != null && (s.presente + s.tarde + s.falta) >= 2)
+            .sort((a, b) => b.asistencia_pct - a.asistencia_pct || (b.presente + b.tarde) - (a.presente + a.tarde)).slice(0, 10)
+            .map((s) => ({ label: mainOf[s.user_id] ? fullName(mainOf[s.user_id]) : s.display_name, value: s.asistencia_pct, maxValue: 100,
+              color: mainOf[s.user_id] ? classColor(mainOf[s.user_id].class) : null, href: `#/perfil/${s.user_id}`,
+              sub: `${s.presente + s.tarde} raids` })), { unit: '%', maxValue: 100, empty: 'Hace falta asistencia marcada en al menos 2 raids.' })}</div>
+      </div>`;
+  }
+
+  // =================================================================
+  //  LOGROS E INSIGNIAS (se calculan solos con lo que ya registra la web)
+  // =================================================================
+  const ACHIEVEMENTS = [
+    { id: 'primera', icon: '🎉', name: 'Primera raid', desc: 'Asistió a su primera raid.' },
+    { id: 'veterano', icon: '⚔️', name: 'Veterano', desc: 'Asistió a 10 raids.', goal: 10 },
+    { id: 'leyenda', icon: '👑', name: 'Leyenda', desc: 'Asistió a 25 raids.', goal: 25 },
+    { id: 'racha', icon: '🔥', name: 'En racha', desc: '5 raids seguidas sin faltar.', goal: 5 },
+    { id: 'puntual', icon: '⏰', name: 'Puntual', desc: '10 raids seguidas llegando a la hora.', goal: 10 },
+    { id: 'mes', icon: '🗓️', name: 'Mes perfecto', desc: 'Un mes con 3 o más raids, sin faltar a ninguna.' },
+    { id: 'fiable', icon: '🤝', name: 'De palabra', desc: 'Cumplió todas las veces que dijo “Voy” (mínimo 5).', goal: 5 },
+    { id: 'matajefes', icon: '☠️', name: 'Matajefes', desc: 'Estuvo en la muerte de un jefe.' },
+    { id: 'pionero', icon: '🥇', name: 'Pionero', desc: 'Estuvo en la primera muerte de un jefe para el clan.' },
+    { id: 'dragon', icon: '🐉', name: 'Cazadragones', desc: 'Estuvo en una muerte de Onyxia.' },
+    { id: 'botin', icon: '💰', name: 'Primer botín', desc: 'Recibió su primer ítem en una raid.' },
+    { id: 'bislista', icon: '📜', name: 'Lista BiS confirmada', desc: 'Confirmó su lista BiS.' },
+    { id: 'bismitad', icon: '💎', name: 'Medio equipado', desc: 'Consiguió 8 piezas de su lista BiS.', goal: 8 },
+    { id: 'biscompleto', icon: '🏆', name: 'BiS completo', desc: 'Consiguió todas las piezas de su lista BiS.' },
+  ];
+  async function loadAchievementData() {
+    const now = new Date();
+    const [att, kills, loot, bis, chars, rel] = await Promise.all([api.listAllAttendance(), api.listBossKills(), api.listLoot(),
+      api.listBis(), api.listCharacters(), api.listReliability()]);
+    return { att, kills, loot, bis, chars, rel, now };
+  }
+  // Devuelve [{...logro, earned, date, progress}] para un jugador
+  function achievementsFor(uid, ctx) {
+    const mine = ctx.att.filter((a) => a.user_id === uid && a.raid).sort((a, b) => a.raid.starts_at.localeCompare(b.raid.starts_at));
+    const came = mine.filter((a) => a.status === 'presente' || a.status === 'tarde');
+    const res = {};
+    const set = (id, earned, date, progress) => { res[id] = { earned: !!earned, date: date || null, progress: progress ?? null }; };
+    set('primera', came[0], came[0] && came[0].raid.starts_at);
+    set('veterano', came.length >= 10, came[9] && came[9].raid.starts_at, came.length);
+    set('leyenda', came.length >= 25, came[24] && came[24].raid.starts_at, came.length);
+    // Rachas (los justificados no cortan ni suman)
+    let run = 0, best = 0, runDate = null, punct = 0, bestP = 0, pDate = null;
+    mine.filter((a) => a.status !== 'justificado').forEach((a) => {
+      if (a.status === 'falta') run = 0; else { run++; if (run > best) best = run; if (run === 5 && !runDate) runDate = a.raid.starts_at; }
+      if (a.status === 'presente') { punct++; if (punct > bestP) bestP = punct; if (punct === 10 && !pDate) pDate = a.raid.starts_at; } else punct = 0;
+    });
+    set('racha', best >= 5, runDate, best);
+    set('puntual', bestP >= 10, pDate, bestP);
+    const months = {};
+    mine.filter((a) => a.status !== 'justificado').forEach((a) => {
+      const k = a.raid.starts_at.slice(0, 7);
+      (months[k] = months[k] || { n: 0, miss: 0, last: null }).n++;
+      if (a.status === 'falta') months[k].miss++;
+      months[k].last = a.raid.starts_at;
+    });
+    const perfect = Object.values(months).filter((m) => m.n >= 3 && !m.miss).sort((a, b) => a.last.localeCompare(b.last))[0];
+    set('mes', perfect, perfect && perfect.last);
+    const r = ctx.rel.find((x) => x.user_id === uid) || {};
+    const tot = (r.cumplio || 0) + (r.falto || 0) + (r.bajas_tarde || 0);
+    set('fiable', tot >= 5 && r.fiabilidad === 100, null, r.cumplio || 0);
+    // Jefes: estuvo presente en la raid donde murió
+    const cameRaids = new Set(came.map((a) => a.raid_id));
+    const myKills = ctx.kills.filter((k) => cameRaids.has(k.raid_id)).sort((a, b) => a.killed_at.localeCompare(b.killed_at));
+    set('matajefes', myKills[0], myKills[0] && myKills[0].killed_at);
+    const firstOf = {};
+    [...ctx.kills].sort((a, b) => a.killed_at.localeCompare(b.killed_at)).forEach((k) => { const key = k.instance + '|' + k.boss; if (!firstOf[key]) firstOf[key] = k; });
+    const pioneer = Object.values(firstOf).filter((k) => cameRaids.has(k.raid_id)).sort((a, b) => a.killed_at.localeCompare(b.killed_at));
+    set('pionero', pioneer[0], pioneer[0] && pioneer[0].killed_at, pioneer.length);
+    const ony = myKills.find((k) => k.instance === 'ony');
+    set('dragon', ony, ony && ony.killed_at);
+    const myLoot = ctx.loot.filter((l) => l.user_id === uid).sort((a, b) => String(a.awarded_at).localeCompare(String(b.awarded_at)));
+    set('botin', myLoot[0], myLoot[0] && myLoot[0].awarded_at);
+    // BiS: el mejor de sus personajes
+    const myChars = ctx.chars.filter((c) => c.user_id === uid);
+    const locked = myChars.filter((c) => c.bis_locked).sort((a, b) => String(a.bis_locked_at).localeCompare(String(b.bis_locked_at)))[0];
+    set('bislista', locked, locked && locked.bis_locked_at);
+    let bestGot = 0, bestTotal = 0;
+    myChars.forEach((c) => {
+      const items = ctx.bis.filter((x) => x.character_id === c.id);
+      const got = gotBis(items, ctx.loot, c.id).size;
+      if (got > bestGot) { bestGot = got; bestTotal = items.length; }
+    });
+    set('bismitad', bestGot >= 8, null, bestGot);
+    set('biscompleto', bestTotal >= BIS_REQUIRED && bestGot >= bestTotal, null);
+    return ACHIEVEMENTS.map((a) => ({ ...a, ...res[a.id] }));
+  }
+  function achievementsHtml(list) {
+    const earned = list.filter((a) => a.earned);
+    return `<div class="ach-head muted small">${earned.length} de ${list.length} logros</div>
+      <div class="ach-grid">${list.map((a) => `<div class="ach${a.earned ? ' on' : ''}" tabindex="0"
+        title="${esc(a.name)}: ${esc(a.desc)}${a.earned && a.date ? ' · ' + new Date(a.date).toLocaleDateString('es-CL') : ''}${!a.earned && a.goal ? ` · lleva ${a.progress || 0} de ${a.goal}` : ''}">
+        <div class="ach-icon" aria-hidden="true">${a.icon}</div>
+        <div><b>${esc(a.name)}</b><div class="muted small">${a.earned ? (a.date ? 'Conseguido el ' + esc(new Date(a.date).toLocaleDateString('es-CL')) : 'Conseguido') : a.goal ? `${esc(a.progress || 0)} de ${esc(a.goal)}` : esc(a.desc)}</div>
+          ${!a.earned && a.goal ? `<div class="ach-bar"><div style="width:${Math.min(100, Math.round((100 * (a.progress || 0)) / a.goal))}%"></div></div>` : ''}</div>
+      </div>`).join('')}</div>`;
+  }
+  // Para Inicio: los últimos logros conseguidos en el clan
+  function recentAchievementsHtml(profiles, ctx) {
+    const mainOf = {}; ctx.chars.forEach((c) => { if (c.is_main) mainOf[c.user_id] = c; });
+    const all = profiles.flatMap((p) => achievementsFor(p.id, ctx).filter((a) => a.earned && a.date).map((a) => ({ ...a, p })))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6);
+    if (!all.length) return '';
+    return `<div class="panel"><div class="panel-head"><h2>🏅 Logros recientes</h2></div>
+      <ul class="ach-feed">${all.map((a) => `<li><span class="ach-icon" aria-hidden="true">${a.icon}</span>
+        <div><a href="#/perfil/${esc(a.p.id)}">${mainOf[a.p.id] ? `<span class="cls" style="--cls:${classColor(mainOf[a.p.id].class)}">${esc(fullName(mainOf[a.p.id]))}</span>` : esc(a.p.display_name)}</a> consiguió <b>${esc(a.name)}</b>
+          <div class="muted small">${esc(new Date(a.date).toLocaleDateString('es-CL'))}</div></div></li>`).join('')}</ul></div>`;
   }
 
   // =================================================================
@@ -4169,9 +4555,13 @@
       <h1>¡Hola, ${esc(S.me.display_name)}!</h1>
       <div class="dash">
         <div class="dash-a">${nextHtml}${progressHtml(kills)}</div>
-        <div class="dash-b">${summaryHtml}${rankingHtml}</div>
+        <div class="dash-b">${summaryHtml}${rankingHtml}<div id="home-ach"></div></div>
         <div class="dash-c">${upcomingHtml}${coresHtml}</div>
       </div>`;
+    loadAchievementData().then((ctx) => {
+      const b = $('#home-ach');
+      if (b) b.innerHTML = recentAchievementsHtml(profiles, ctx);
+    }).catch(() => {});
   }
 
   function statsHtml(st) {
@@ -4232,6 +4622,8 @@
         ${contact ? '<span class="badge st-completada">✓ Habilitado</span>' : '<span class="badge">No habilitado</span>'}</div>
         <p class="muted small" style="margin:0">${contact ? 'Puedes pedirle confirmación directo a su WhatsApp desde cada raid (✋ Pedir confirmación).' : 'Todavía no guarda su WhatsApp en su perfil.'}</p></div>` : ''}
 
+      <div class="panel" id="ach-panel"><div class="panel-head"><h2>🏅 Logros</h2></div><p class="muted small">Calculando…</p></div>
+
       <div class="panel">
         <div class="panel-head">
           <h2>Personajes</h2>
@@ -4284,6 +4676,10 @@
       const box = $('#fiab-box');
       if (box) box.innerHTML = reliabilityHtml(rows.find((x) => x.user_id === id));
     });
+    loadAchievementData().then((ctx) => {
+      const box = $('#ach-panel');
+      if (box) box.innerHTML = `<div class="panel-head"><h2>🏅 Logros</h2></div>${achievementsHtml(achievementsFor(id, ctx))}`;
+    }).catch(() => {});
   }
 
   // =================================================================
@@ -5219,6 +5615,16 @@
           toast('Webhook quitado', 'ok');
           route();
           break;
+        case 'toggle-bench': {
+          const on = !fairBench();
+          if (!(await askConfirm(on ? 'En las raids llenas entrará primero quien se quedó más veces en la banca. Puede cambiar quién está confirmado en las raids ya programadas.'
+            : 'Las raids volverán al orden de llegada: entra primero quien se anotó antes.', { title: on ? '🪑 ¿Activar la rotación justa?' : '¿Desactivar la rotación justa?', ok: on ? 'Activar' : 'Desactivar' }))) return;
+          await api.saveSetting('fair_bench', on ? 'true' : 'false');
+          await loadSettings();
+          toast(on ? 'Rotación justa activada' : 'Rotación justa desactivada', 'ok');
+          route();
+          break;
+        }
         case 'toggle-dkp': {
           const on = !dkpOn();
           if (!(await askConfirm(on ? 'Se mostrarán los DKP en Botín, Jugadores y los perfiles, y podrás poner costo a los ítems.'
@@ -5452,6 +5858,20 @@ ${SITE_URL()}#/raid/${id}`);
     }
   });
 
+  // Menú "Más" (en pantallas chicas se muestra todo en la lista)
+  $('#navMoreBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = $('#navMore').classList.toggle('open');
+    $('#navMoreBtn').setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('click', (e) => {
+    const m = $('#navMore');
+    if (m && m.classList.contains('open') && !m.contains(e.target)) { m.classList.remove('open'); $('#navMoreBtn').setAttribute('aria-expanded', 'false'); }
+  });
+  document.addEventListener('keydown', (e) => {
+    const m = $('#navMore');
+    if (e.key === 'Escape' && m && m.classList.contains('open')) { m.classList.remove('open'); $('#navMoreBtn').setAttribute('aria-expanded', 'false'); $('#navMoreBtn').focus(); }
+  });
   $('#menuBtn').addEventListener('click', () => {
     const open = $('#nav').classList.toggle('open');
     $('#menuBtn').setAttribute('aria-expanded', String(open));
