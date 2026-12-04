@@ -1376,28 +1376,49 @@
 
   function renderUserBox() {
     if (!S.me) return;
+    $('#userChip').innerHTML = `${avatarHtml(S.me)}<span class="name">${esc(S.me.display_name)}</span><svg class="ico caret"><use href="#i-down"/></svg>`;
+    $('#userChip').setAttribute('aria-label', 'Tu cuenta: ' + S.me.display_name);
     $('#userBox').innerHTML = `
-      <a href="#/perfil" class="player-cell">${avatarHtml(S.me)}<span class="name">${esc(S.me.display_name)}</span></a>
-      ${roleBadge(S.me.role)}
-      <button class="btn small" data-action="install" id="installBtn" ${installReady() ? '' : 'hidden'}>📱 Instalar app</button>
-      <button class="btn small" data-action="logout">Salir</button>`;
+      <div class="um-head">${avatarHtml(S.me, 'lg')}<div><div class="name">${esc(S.me.display_name)}</div>${roleBadge(S.me.role)}</div></div>
+      <a href="#/perfil" data-route="perfil"><svg class="ico"><use href="#i-user"/></svg>Mi perfil</a>
+      <button type="button" data-action="install" id="installBtn" ${installReady() ? '' : 'hidden'}><svg class="ico"><use href="#i-phone"/></svg>Instalar app</button>
+      <button type="button" data-action="logout" class="um-out"><svg class="ico"><use href="#i-out"/></svg>Cerrar sesión</button>`;
     refreshAppBadge();
-    const adm = $('#nav a[data-route="ajustes"]');
-    if (adm) adm.hidden = S.me.role !== 'admin';
+    document.querySelectorAll('a[data-route="ajustes"]').forEach((a) => { a.hidden = S.me.role !== 'admin'; });
   }
 
   function setActiveNav(name) {
-    document.querySelectorAll('#nav a[data-route]').forEach((a) => {
+    document.querySelectorAll('#nav a[data-route], #tabbar a[data-route], #sheet a[data-route], #userBox a[data-route]').forEach((a) => {
       a.classList.toggle('active', a.dataset.route === name);
+      if (a.dataset.route === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    const more = $('#navMore');
-    if (more) {
-      more.classList.remove('open');
-      $('#navMoreBtn').setAttribute('aria-expanded', 'false');
-      $('#navMoreBtn').classList.toggle('active', !!more.querySelector('a.active'));
-    }
-    $('#nav').classList.remove('open');
-    $('#menuBtn').setAttribute('aria-expanded', 'false');
+    $('#navMoreBtn').classList.toggle('active', !!$('#navMore a.active'));
+    $('#sheetBtn').classList.toggle('active', !!$('#sheet a.active'));
+    $('#userChip').classList.toggle('active', name === 'perfil');
+    closeMenus();
+  }
+
+  // Menús desplegables: "Más" (escritorio), cuenta del usuario y la hoja "Más" del celular
+  function closeMenus(except) {
+    [['#navMore', '#navMoreBtn'], ['#userMenu', '#userChip']].forEach(([box, btn]) => {
+      if (box === except) return;
+      $(box).classList.remove('open'); $(btn).setAttribute('aria-expanded', 'false');
+    });
+    if (except !== '#sheet') toggleSheet(false);
+  }
+  function toggleMenu(box, btn) {
+    const open = !$(box).classList.contains('open');
+    closeMenus(box);
+    $(box).classList.toggle('open', open);
+    $(btn).setAttribute('aria-expanded', String(open));
+    if (open) { const f = $(box + ' a:not([hidden]), ' + box + ' button:not([hidden]):not(' + btn + ')'); if (f && f !== $(btn)) f.focus({ preventScroll: true }); }
+  }
+  function toggleSheet(open) {
+    const sh = $('#sheet');
+    if (!sh) return;
+    if (open) { sh.hidden = false; requestAnimationFrame(() => sh.classList.add('open')); }
+    else if (!sh.hidden) { sh.classList.remove('open'); setTimeout(() => { if (!sh.classList.contains('open')) sh.hidden = true; }, 200); }
+    $('#sheetBtn').setAttribute('aria-expanded', String(!!open));
   }
 
   // =================================================================
@@ -2970,14 +2991,16 @@
   }
   // Muestra cuántas postulaciones pendientes hay en el menú (solo líderes)
   async function refreshAppBadge() {
-    const a = $('#nav a[data-route="postulaciones"]');
-    if (!a) return;
-    a.hidden = !isLeader();
+    const links = document.querySelectorAll('a[data-route="postulaciones"]');
+    links.forEach((a) => { a.hidden = !isLeader(); });
     if (!isLeader()) return;
     const n = (await api.listApplications().catch(() => [])).filter((x) => x.status === 'pendiente').length;
-    a.innerHTML = `📝 Postulaciones${n ? ` <span class="nav-count">${n}</span>` : ''}`;
-    const mc = $('#moreCount');
-    if (mc) { mc.hidden = !n; mc.textContent = n; }
+    links.forEach((a) => {
+      let c = a.querySelector('.nav-count');
+      if (!c) { c = document.createElement('span'); c.className = 'nav-count'; (a.querySelector('b') || a).appendChild(c); }
+      c.hidden = !n; c.textContent = n;
+    });
+    document.querySelectorAll('[data-more-count]').forEach((mc) => { mc.hidden = !n; mc.textContent = n; });
   }
 
   async function appAction(action, el) {
@@ -5858,23 +5881,20 @@ ${SITE_URL()}#/raid/${id}`);
     }
   });
 
-  // Menú "Más" (en pantallas chicas se muestra todo en la lista)
-  $('#navMoreBtn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    const open = $('#navMore').classList.toggle('open');
-    $('#navMoreBtn').setAttribute('aria-expanded', String(open));
-  });
+  // Menús: "Más" y cuenta (escritorio), hoja "Más" (celular)
+  $('#navMoreBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu('#navMore', '#navMoreBtn'); });
+  $('#userChip').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu('#userMenu', '#userChip'); });
+  $('#sheetBtn').addEventListener('click', () => { const open = $('#sheet').hidden; closeMenus('#sheet'); toggleSheet(open); });
+  $('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-sheet-close]')) toggleSheet(false); });
   document.addEventListener('click', (e) => {
-    const m = $('#navMore');
-    if (m && m.classList.contains('open') && !m.contains(e.target)) { m.classList.remove('open'); $('#navMoreBtn').setAttribute('aria-expanded', 'false'); }
+    if (e.target.closest('#navMore a, #userMenu a, #userMenu button[data-action], #sheet a')) closeMenus();
+    else if (!e.target.closest('#navMore') && !e.target.closest('#userMenu')) closeMenus('#sheet');
   });
   document.addEventListener('keydown', (e) => {
-    const m = $('#navMore');
-    if (e.key === 'Escape' && m && m.classList.contains('open')) { m.classList.remove('open'); $('#navMoreBtn').setAttribute('aria-expanded', 'false'); $('#navMoreBtn').focus(); }
-  });
-  $('#menuBtn').addEventListener('click', () => {
-    const open = $('#nav').classList.toggle('open');
-    $('#menuBtn').setAttribute('aria-expanded', String(open));
+    if (e.key !== 'Escape') return;
+    if ($('#navMore').classList.contains('open')) { closeMenus(); $('#navMoreBtn').focus(); }
+    else if ($('#userMenu').classList.contains('open')) { closeMenus(); $('#userChip').focus(); }
+    else if (!$('#sheet').hidden) { toggleSheet(false); $('#sheetBtn').focus(); }
   });
 
   // =================================================================

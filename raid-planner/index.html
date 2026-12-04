@@ -18,30 +18,77 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18 14.8c1.8.8 3 2.6 3.5 5.2"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+      <symbol id="i-gem" viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M9 3l3 18 3-18"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 4.5A1.5 1.5 0 015.5 3H20v15H5.5A1.5 1.5 0 004 19.5z"/><path d="M4 19.5A1.5 1.5 0 005.5 21H20v-3"/><path d="M9 7h7"/></symbol>
+      <symbol id="i-bank" viewBox="0 0 24 24"><path d="M3 9l9-5 9 5"/><path d="M5 10v8M10 10v8M14 10v8M19 10v8M3 21h18"/></symbol>
+      <symbol id="i-clip" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></symbol>
+      <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3"/><path d="M10 8l-4 4 4 4M6 12h10"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    </defs>
+  </svg>
+
   <header class="topbar" id="topbar" hidden>
     <a class="brand" href="#/inicio"><span class="brand-icon">⚔️</span><span id="clanName">Raid Planner</span></a>
-    <button class="menu-btn" id="menuBtn" aria-label="Abrir menú" aria-expanded="false">☰</button>
-    <nav class="nav" id="nav">
-      <a href="#/inicio" data-route="inicio">Inicio</a>
-      <a href="#/calendario" data-route="calendario">Calendario</a>
-      <a href="#/cores" data-route="cores">Cores</a>
-      <a href="#/jugadores" data-route="jugadores">Jugadores</a>
-      <a href="#/bis" data-route="bis">BiS</a>
-      <a href="#/botin" data-route="botin">Botín</a>
-      <a href="#/perfil" data-route="perfil">Mi perfil</a>
+    <nav class="nav" id="nav" aria-label="Menú principal">
+      <a href="#/inicio" data-route="inicio"><svg class="ico"><use href="#i-home"/></svg><span>Inicio</span></a>
+      <a href="#/calendario" data-route="calendario"><svg class="ico"><use href="#i-cal"/></svg><span>Calendario</span></a>
+      <a href="#/cores" data-route="cores"><svg class="ico"><use href="#i-shield"/></svg><span>Cores</span></a>
+      <a href="#/jugadores" data-route="jugadores"><svg class="ico"><use href="#i-users"/></svg><span>Jugadores</span></a>
+      <a href="#/bis" data-route="bis"><svg class="ico"><use href="#i-star"/></svg><span>BiS</span></a>
+      <a href="#/botin" data-route="botin"><svg class="ico"><use href="#i-gem"/></svg><span>Botín</span></a>
       <div class="nav-more" id="navMore">
-        <button class="nav-more-btn" id="navMoreBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="navMoreMenu">Más <span class="nav-count" id="moreCount" hidden></span> ▾</button>
+        <button class="nav-more-btn" id="navMoreBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="navMoreMenu"><svg class="ico"><use href="#i-grid"/></svg><span>Más</span> <span class="nav-count" data-more-count hidden></span><svg class="ico caret"><use href="#i-down"/></svg></button>
         <div class="nav-more-menu" id="navMoreMenu">
-          <a href="#/estadisticas" data-route="estadisticas">📊 Estadísticas</a>
-          <a href="#/guia" data-route="guia">📖 Guía de clases</a>
-          <a href="#/banco" data-route="banco">🏦 Banco</a>
-          <a href="#/postulaciones" data-route="postulaciones" hidden>📝 Postulaciones</a>
-          <a href="#/ajustes" data-route="ajustes" hidden>⚙️ Ajustes</a>
+          <a href="#/estadisticas" data-route="estadisticas"><span class="mi"><svg class="ico"><use href="#i-chart"/></svg></span><span><b>Estadísticas</b><small>Asistencia, botín y jefes del clan</small></span></a>
+          <a href="#/guia" data-route="guia"><span class="mi"><svg class="ico"><use href="#i-book"/></svg></span><span><b>Guía de clases</b><small>Buffs y quién quita qué</small></span></a>
+          <a href="#/banco" data-route="banco"><span class="mi"><svg class="ico"><use href="#i-bank"/></svg></span><span><b>Banco</b><small>Oro, materiales y pedidos</small></span></a>
+          <a href="#/postulaciones" data-route="postulaciones" hidden><span class="mi"><svg class="ico"><use href="#i-clip"/></svg></span><span><b>Postulaciones</b><small>Gente que quiere unirse</small></span></a>
+          <a href="#/ajustes" data-route="ajustes" hidden><span class="mi"><svg class="ico"><use href="#i-gear"/></svg></span><span><b>Ajustes</b><small>Configuración del clan</small></span></a>
         </div>
       </div>
-      <div class="user-box" id="userBox"></div>
     </nav>
+    <div class="user-menu" id="userMenu">
+      <button class="user-chip" id="userChip" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userBox"></button>
+      <div class="user-box" id="userBox"></div>
+    </div>
   </header>
+
+  <nav class="tabbar" id="tabbar" aria-label="Menú principal">
+    <a href="#/inicio" data-route="inicio"><svg class="ico"><use href="#i-home"/></svg><span>Inicio</span></a>
+    <a href="#/calendario" data-route="calendario"><svg class="ico"><use href="#i-cal"/></svg><span>Raids</span></a>
+    <a href="#/bis" data-route="bis"><svg class="ico"><use href="#i-star"/></svg><span>BiS</span></a>
+    <a href="#/botin" data-route="botin"><svg class="ico"><use href="#i-gem"/></svg><span>Botín</span></a>
+    <button type="button" id="sheetBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="sheet"><svg class="ico"><use href="#i-grid"/></svg><span>Más</span><span class="nav-count dot" data-more-count hidden></span></button>
+  </nav>
+
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Más secciones" hidden>
+    <div class="sheet-backdrop" data-sheet-close></div>
+    <div class="sheet-panel">
+      <div class="sheet-grip" data-sheet-close></div>
+      <div class="sheet-grid">
+        <a href="#/cores" data-route="cores"><span class="mi"><svg class="ico"><use href="#i-shield"/></svg></span>Cores</a>
+        <a href="#/jugadores" data-route="jugadores"><span class="mi"><svg class="ico"><use href="#i-users"/></svg></span>Jugadores</a>
+        <a href="#/perfil" data-route="perfil"><span class="mi"><svg class="ico"><use href="#i-user"/></svg></span>Mi perfil</a>
+        <a href="#/estadisticas" data-route="estadisticas"><span class="mi"><svg class="ico"><use href="#i-chart"/></svg></span>Estadísticas</a>
+        <a href="#/guia" data-route="guia"><span class="mi"><svg class="ico"><use href="#i-book"/></svg></span>Guía de clases</a>
+        <a href="#/banco" data-route="banco"><span class="mi"><svg class="ico"><use href="#i-bank"/></svg></span>Banco</a>
+        <a href="#/postulaciones" data-route="postulaciones" hidden><span class="mi"><svg class="ico"><use href="#i-clip"/></svg></span>Postulaciones <span class="nav-count" data-app-count hidden></span></a>
+        <a href="#/ajustes" data-route="ajustes" hidden><span class="mi"><svg class="ico"><use href="#i-gear"/></svg></span>Ajustes</a>
+      </div>
+    </div>
+  </div>
 
   <div class="demo-banner" id="demoBanner" hidden>
     🧪 <strong>Modo demo</strong>: los datos son de ejemplo y se guardan solo en este navegador.
