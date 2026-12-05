@@ -667,6 +667,17 @@ tr.bis-got td { background: rgba(92, 184, 92, .06); }
 
 /* Postulaciones */
 .apply { max-width: 680px; margin: 24px auto; }
+.apply-wrap { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 680px); gap: 24px; justify-content: center; align-items: start; margin: 24px auto; }
+.apply-wrap .apply { margin: 0; }
+.apply-video { margin: 0; position: sticky; top: 84px; text-align: center; }
+.apply-video video { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 16px; background: #000;
+  border: 1px solid rgba(212, 169, 74, .35); box-shadow: 0 16px 40px rgba(0, 0, 0, .55), 0 0 0 4px rgba(212, 169, 74, .08); }
+.apply-video figcaption { margin-top: 8px; }
+@media (max-width: 860px) {
+  .apply-wrap { grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 8px; }
+  .apply-video { position: static; width: min(100%, 360px); margin: 0 auto; }
+  .apply-video video { max-height: 70vh; width: auto; max-width: 100%; margin: 0 auto; }
+}
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .day-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 .day-pick { position: relative; cursor: pointer; }

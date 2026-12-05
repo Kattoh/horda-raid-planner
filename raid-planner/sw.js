@@ -1,6 +1,6 @@
 // Service worker del Raid Planner: permite instalar la web como app y recibe los avisos al celular.
 // Siempre pide la versión nueva a internet; si no hay conexión, usa la guardada.
-const CACHE = 'raidplanner-v4';
+const CACHE = 'raidplanner-v5';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -17,6 +17,8 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   // Solo archivos de esta web; Supabase, Discord y Blizzard van directo a internet
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  // Los videos se piden por partes y no se guardan en el celular
+  if (new URL(req.url).pathname.includes('/media/') || req.headers.has('range')) return;
   e.respondWith(
     fetch(req)
       .then((res) => {

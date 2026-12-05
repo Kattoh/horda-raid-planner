@@ -2930,7 +2930,14 @@
   function renderApply() {
     $('#topbar').hidden = !S.me;
     const clan = esc(CFG.CLAN_NAME || 'el clan');
-    $('#view').innerHTML = `<div class="panel apply">
+    $('#view').innerHTML = `<div class="apply-wrap">
+      <figure class="apply-video">
+        <video controls playsinline preload="none" poster="media/reclutamiento.jpg" aria-label="Video de reclutamiento de ${clan}">
+          <source src="media/reclutamiento.mp4" type="video/mp4">
+        </video>
+        <figcaption class="muted small">▶ Toca para ver el video (10 s)</figcaption>
+      </figure>
+      <div class="panel apply">
       <h1 style="margin-bottom:4px">📝 Postula a ${clan}</h1>
       <p class="muted" style="margin-top:0">Cuéntanos de tu personaje. Los líderes revisan cada postulación y te contactan por Discord.</p>
       <form id="apply-form" class="form-grid" autocomplete="off">
@@ -2952,7 +2959,7 @@
           <p class="form-error" id="ap-err" style="margin:8px 0 0"></p></div>
       </form>
       ${S.me ? '' : '<p class="muted small" style="margin:16px 0 0">¿Ya eres del clan? <a href="#/">Entra con Discord</a>.</p>'}
-    </div>`;
+    </div></div>`;
     $('#apply-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
