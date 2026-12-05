@@ -2410,7 +2410,45 @@
   const scheduleItemNames = () => { if (!namesTimer) namesTimer = setTimeout(loadItemNames, 60); };
   new MutationObserver((muts) => {
     if (muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.iname') || n.querySelector('.iname'))))) scheduleItemNames();
+    if (!cardsTimer && muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('table, tr') || n.querySelector('table'))))) {
+      cardsTimer = requestAnimationFrame(() => { cardsTimer = 0; cardifyTables(); });
+    }
   }).observe(document.body, { childList: true, subtree: true });
+
+  // Tablas → tarjetas en el celular: aquí solo se ponen las etiquetas de cada dato;
+  // el cambio de aspecto lo hace el CSS (por debajo de 760 px de ancho).
+  let cardsTimer = 0;
+  function cardifyTables() {
+    document.querySelectorAll('.table-wrap > table:not(.av-grid)').forEach((t) => {
+      t.classList.add('t-cards');
+      const heads = [];
+      const hr = t.tHead && t.tHead.rows[t.tHead.rows.length - 1];
+      if (hr) [...hr.cells].forEach((th) => {
+        const txt0 = th.textContent.trim();
+        const lab = (th.dataset.label || (/[A-Za-zÁÉÍÓÚáéíóúñÑ%#]/.test(txt0) ? txt0 : (th.title ? txt0 + ' ' + th.title : txt0)) || '').replace(/[▼▲]/g, '').replace(/\s+/g, ' ').trim();
+        for (let i = 0; i < (th.colSpan || 1); i++) heads.push(lab);
+      });
+      t.classList.toggle('t-sort', !!(hr && hr.querySelector('th.sortable')));
+      [...t.tBodies].forEach((tb) => [...tb.rows].forEach((tr) => {
+        if (tr.dataset.card) return;
+        tr.dataset.card = '1';
+        const cells = [...tr.cells];
+        const main = cells.find((td) => td.colSpan < 2 && td.querySelector('.player-cell, .cls, .iname, a[href]'));
+        let col = 0;
+        cells.forEach((td) => {
+          const lab = heads[col] || '';
+          col += td.colSpan || 1;
+          if (td.colSpan > 1 || cells.length === 1) { td.classList.add('t-full'); return; }
+          if (td === main) { td.classList.add('t-main'); return; }
+          const txt = td.textContent.trim();
+          if (lab === '#' && main) { main.dataset.rank = txt; td.classList.add('t-empty'); return; }
+          if (lab) td.dataset.label = lab;
+          if (!txt && !td.querySelector('img, svg, select, input, button, .badge')) td.classList.add('t-empty');
+          else if (!lab || txt.length > 26 || td.classList.contains('wrap') || td.querySelector('select, input, textarea, .btn-row, .btn + .btn')) td.classList.add('t-full');
+        });
+      }));
+    });
+  }
   function setItemLang(lang) {
     itemLang = lang === 'en' ? 'en' : 'es';
     try { localStorage.setItem(LANG_KEY, itemLang); } catch (_) { /* sin almacenamiento */ }
@@ -4942,7 +4980,8 @@
     // Posición en el ranking (siempre por puntaje)
     const rank = Object.fromEntries([...rows].sort((a, b) => (b.s.score || 0) - (a.s.score || 0)).map((r, i) => [r.p.id, i + 1]));
 
-    const th = (k, label, cls = '') => `<th class="sortable ${cls}${playersSort.key === k ? ' sorted' : ''}" data-action="sort-players" data-key="${k}">
+    const TH_LABEL = { presente: 'Presente', tarde: 'Tarde', falta: 'Falta', justificado: 'Justificado' };
+    const th = (k, label, cls = '') => `<th class="sortable ${cls}${playersSort.key === k ? ' sorted' : ''}" data-action="sort-players" data-key="${k}"${TH_LABEL[k] ? ` title="${TH_LABEL[k]}" data-label="${label} ${TH_LABEL[k]}"` : ''}>
       ${label}${playersSort.key === k ? (playersSort.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`;
 
     $('#view').innerHTML = `
