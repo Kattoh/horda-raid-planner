@@ -1247,10 +1247,22 @@
     if (!journalData) loadJournal();   // en segundo plano: nombres reales de los jefes
   };
 
+  // Video de fondo: se quita si la persona pidió menos animación o ahorro de datos,
+  // y se pausa cuando la pestaña no está a la vista (ahorra batería).
+  function setupBgVideo() {
+    const box = $('#bgVideo'); const v = box && box.querySelector('video');
+    if (!v) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || (navigator.connection && navigator.connection.saveData);
+    if (calm) { v.remove(); return; }
+    v.play().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.hidden) v.pause(); else v.play().catch(() => {}); });
+  }
+
   async function boot() {
     document.title = (CFG.CLAN_NAME || 'Clan') + ' · Raid Planner';
     $('#clanName').textContent = CFG.CLAN_NAME || 'Raid Planner';
     $('#demoBanner').hidden = !DEMO;
+    setupBgVideo();
 
     try {
       S.uid = await api.session();
@@ -1333,6 +1345,7 @@
   async function renderLogin() {
     bindPublicHash();
     $('#topbar').hidden = true;
+    document.body.classList.add('is-public');
     const clan = esc(CFG.CLAN_NAME || 'nuestro clan');
     let body;
     if (DEMO) {
@@ -1357,9 +1370,9 @@
     }
     $('#view').innerHTML = `
       <div class="login">
-        <div class="crest">⚔️</div>
-        <h1>${clan}</h1>
-        <p class="muted">Raid Planner</p>
+        <img class="login-logo" src="media/logo.webp" alt="" width="720" height="384">
+        <h1 class="sr-only">${clan}</h1>
+        <p class="login-sub">Raid Planner</p>
         <div class="panel">${body}</div>
         <p class="muted small" style="margin-top:14px">¿Quieres unirte al clan? <a href="#/postular">📝 Postula aquí</a></p>
       </div>`;
@@ -1370,6 +1383,7 @@
   // =================================================================
   function renderShell() {
     $('#topbar').hidden = false;
+    document.body.classList.remove('is-public');
     renderUserBox();
     startListeners();
   }
@@ -2930,6 +2944,7 @@
   function renderApply() {
     $('#topbar').hidden = !S.me;
     const clan = esc(CFG.CLAN_NAME || 'el clan');
+    document.body.classList.toggle('is-public', !S.me);
     $('#view').innerHTML = `<div class="apply-wrap">
       <figure class="apply-video">
         <video controls playsinline preload="none" poster="media/reclutamiento.jpg" aria-label="Video de reclutamiento de ${clan}">
@@ -2938,6 +2953,7 @@
         <figcaption class="muted small">▶ Toca para ver el video (10 s)</figcaption>
       </figure>
       <div class="panel apply">
+      <img class="apply-logo" src="media/logo.webp" alt="" width="720" height="384">
       <h1 style="margin-bottom:4px">📝 Postula a ${clan}</h1>
       <p class="muted" style="margin-top:0">Cuéntanos de tu personaje. Los líderes revisan cada postulación y te contactan por Discord.</p>
       <form id="apply-form" class="form-grid" autocomplete="off">

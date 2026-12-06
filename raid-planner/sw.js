@@ -1,6 +1,6 @@
 // Service worker del Raid Planner: permite instalar la web como app y recibe los avisos al celular.
 // Siempre pide la versión nueva a internet; si no hay conexión, usa la guardada.
-const CACHE = 'raidplanner-v5';
+const CACHE = 'raidplanner-v6';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

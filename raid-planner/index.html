@@ -18,6 +18,12 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="bg-video" id="bgVideo" aria-hidden="true">
+    <video autoplay muted loop playsinline preload="auto" poster="media/fondo.jpg" tabindex="-1">
+      <source src="media/fondo.webm" type="video/webm">
+      <source src="media/fondo.mp4" type="video/mp4">
+    </video>
+  </div>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
       <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></symbol>
@@ -40,7 +46,7 @@
   </svg>
 
   <header class="topbar" id="topbar" hidden>
-    <a class="brand" href="#/inicio"><span class="brand-icon">⚔️</span><span id="clanName">Raid Planner</span></a>
+    <a class="brand" href="#/inicio"><img class="brand-logo" src="media/logo-sm.webp" alt="" width="240" height="128"><span id="clanName" class="sr-only">Raid Planner</span></a>
     <nav class="nav" id="nav" aria-label="Menú principal">
       <a href="#/inicio" data-route="inicio"><svg class="ico"><use href="#i-home"/></svg><span>Inicio</span></a>
       <a href="#/calendario" data-route="calendario"><svg class="ico"><use href="#i-cal"/></svg><span>Calendario</span></a>
