@@ -410,6 +410,54 @@ async function rest(path: string, init: RequestInit = {}) {
   return t ? JSON.parse(t) : null;
 }
 
+// ---------------------------------------------------------------------
+//  Lista de miembros de la hermandad (API de Blizzard). Usa la hermandad
+//  que más se repite entre los personajes vinculados al Armory y sigue el
+//  enlace que Blizzard da en el perfil de uno de ellos. Se guarda 10 min.
+// ---------------------------------------------------------------------
+const CLASS_IDS: Record<number, string> = { 1: "Guerrero", 2: "Paladín", 3: "Cazador", 4: "Pícaro", 5: "Sacerdote", 7: "Chamán", 8: "Mago", 9: "Brujo", 11: "Druida" };
+const RACE_IDS: Record<number, string> = { 1: "Humano", 2: "Orco", 3: "Enano", 4: "Elfo de la noche", 5: "No-muerto", 6: "Tauren", 7: "Gnomo", 8: "Trol" };
+let rosterCache: { at: number; data: unknown } | null = null;
+async function guildRoster(region: string, probe: boolean) {
+  if (!probe && rosterCache && Date.now() - rosterCache.at < 10 * 60 * 1000) return rosterCache.data;
+  const chars: any[] = (await rest("characters?select=name,surname,guild&guild=not.is.null&surname=not.is.null&limit=500")) ?? [];
+  if (!chars.length) return { error: "Ningún personaje vinculado al Armory tiene hermandad todavía." };
+  const count: Record<string, number> = {};
+  chars.forEach((c) => { count[c.guild] = (count[c.guild] ?? 0) + 1; });
+  const guildName = Object.entries(count).sort((a, b) => b[1] - a[1])[0][0];
+  const token = await getToken();
+  const qs = `?namespace=profile-forever-${region}&locale=es_MX`;
+  const tried: unknown[] = [];
+  for (const c of chars.filter((x) => x.guild === guildName).slice(0, 3)) {
+    const slug = encodeURIComponent(`${c.name}-${c.surname}`.toLowerCase());
+    const p = await getJson(`https://${region}.api.blizzard.com/profile/wow/character/${slug}${qs}`, token);
+    if (p._status) { tried.push({ status: p._status }); continue; }
+    const href: string | undefined = p.guild?.key?.href;
+    if (!href) { tried.push({ guild: p.guild ?? null }); continue; }
+    const u = new URL(href);
+    u.pathname = u.pathname.replace(/\/$/, "") + "/roster";
+    u.searchParams.set("locale", "es_MX");
+    const r = await getJson(u.toString(), token);
+    if (r._status) { tried.push({ roster: u.pathname + u.search, status: r._status }); continue; }
+    const members = (r.members ?? []).map((m: any) => {
+      const ch = m.character ?? {};
+      return {
+        name: ch.name ?? null,
+        surname: ch.surname ?? null,
+        level: ch.level ?? null,
+        class: CLASS_IDS[ch.playable_class?.id] ?? nm(ch.playable_class),
+        race: RACE_IDS[ch.playable_race?.id] ?? nm(ch.playable_race),
+        rank: m.rank ?? null,
+      };
+    });
+    const data = { guild: nm(r.guild) ?? guildName, count: members.length, members, fetched_at: new Date().toISOString() };
+    if (probe) return { ...data, members: members.slice(0, 5), sample: (r.members ?? []).slice(0, 2), roster_path: u.pathname + u.search };
+    rosterCache = { at: Date.now(), data };
+    return data;
+  }
+  return { error: "Blizzard no entregó la lista de la hermandad.", guild: guildName, tried };
+}
+
 let vapidCache: { keys: CryptoKeyPair; publicKey: string } | null = null;
 async function getVapid() {
   if (vapidCache) return vapidCache;
@@ -666,10 +714,13 @@ Deno.serve(async (req) => {
     }
   }
   try {
-    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names, push_key, push_flush, journal } = await req.json();
+    const { name, surname, region: reg, itemId, sync, wowtbc, wowhead, tooltip, names, push_key, push_flush, journal, roster } = await req.json();
     const region = reg === "eu" ? "eu" : "us";
 
     if (sync) return json(await syncAll(region));
+
+    // Miembros de la hermandad según Blizzard ("probe" devuelve una muestra para diagnóstico)
+    if (roster) return json(await guildRoster(region, roster === "probe"));
 
     // Avisos al celular: clave pública para suscribirse, y envío de la cola
     if (push_key) return json({ key: (await getVapid()).publicKey });

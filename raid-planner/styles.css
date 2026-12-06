@@ -830,3 +830,5 @@ tr.bank-empty td { opacity: .55; }
 .gd-main { color: var(--gold-2); }
 .gd-lv { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .gd-lv i { display: block; width: 42px; height: 4px; border-radius: 99px; background: linear-gradient(90deg, var(--gold) var(--p), var(--bg-2) var(--p)); border: 1px solid var(--border); }
+.gd-tag { display: inline-block; font-size: .72rem; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--muted); }
+.gd-tag.off { border-style: dashed; }

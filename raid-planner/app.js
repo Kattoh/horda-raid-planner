@@ -455,6 +455,13 @@
         if (!x || (x.user_id !== d.currentUserId && !demoIsLeader())) throw new Error('No tienes permiso para hacer eso.');
         d.soft_reserves = d.soft_reserves.filter((y) => y.id !== id); save();
       },
+      async guildRoster() {
+        const extra = [['Zul', 'Colmillo', 44, 'Chamán', 'Trol'], ['Grommash', 'Hellscream', 60, 'Guerrero', 'Orco'], ['Nazgrel', 'Roca', 38, 'Cazador', 'Orco'],
+          ['Cairne', 'Pezuña', 60, 'Druida', 'Tauren'], ['Sylvana', 'Brisaveloz', 57, 'Cazador', 'No-muerto'], ['Rokhan', 'Lanza', 21, 'Pícaro', 'Trol']];
+        const members = d.characters.map((c, i) => ({ name: c.name, surname: c.surname || null, level: c.level, class: c.class, race: c.race || 'Orco', rank: i === 0 ? 0 : 2 }))
+          .concat(extra.map(([name, surname, level, cls, race]) => ({ name, surname, level, class: cls, race, rank: 4 })));
+        return { guild: CFG.CLAN_NAME || 'Hermandad', count: members.length, members, fetched_at: new Date().toISOString() };
+      },
       async syncArmory() {
         await new Promise((r) => setTimeout(r, 600));
         return { checked: d.characters.filter((c) => c.armory_synced_at).length, updated: 0, unchanged: 0, failed: 0, demo: true };
@@ -1188,6 +1195,11 @@
         const { data, error } = await sb.functions.invoke('armory', { body: { names: ids, region: CFG.REGION || 'us' } });
         if (error || !data || !data.names) throw new Error('No se pudieron traducir los nombres.');
         return data.names;
+      },
+      async guildRoster() {
+        const { data, error } = await sb.functions.invoke('armory', { body: { roster: true, region: CFG.REGION || 'us' } });
+        if (error || !data || data.error || !Array.isArray(data.members)) return null;
+        return data;
       },
       async journal() {
         const { data, error } = await sb.functions.invoke('armory', { body: { journal: true, region: CFG.REGION || 'us' } });
@@ -4975,112 +4987,143 @@
 
   // ---------- Hermandad: todos los personajes del clan (principales y alts) ----------
   const MAX_LEVEL = 60;
-  const guildF = { q: '', cls: '', role: '', lvl: '', kind: '', prof: '', sort: 'level', dir: -1 };
+  const guildF = { q: '', cls: '', role: '', lvl: '', reg: '', prof: '', sort: 'level', dir: -1, limit: 50 };
 
   async function viewGuild() {
-    const [profiles, chars] = await Promise.all([api.listProfiles(), api.listCharacters()]);
+    $('#view').innerHTML = '<div class="panel"><p class="muted">Cargando la hermandad…</p></div>';
+    const [profiles, chars, roster] = await Promise.all([api.listProfiles(), api.listCharacters(), api.guildRoster().catch(() => null)]);
     const owner = Object.fromEntries(profiles.map((p) => [p.id, p]));
-    const all = chars.filter((c) => owner[c.user_id]);
-    const maxed = all.filter((c) => (c.level || 0) >= MAX_LEVEL);
-    const leveling = all.filter((c) => (c.level || 0) < MAX_LEVEL);
-    const ilvls = maxed.map((c) => c.item_level).filter((x) => x > 0);
+    const key = (n, sn) => norm(n) + '|' + norm(sn);
+    const webBy = {};
+    chars.filter((c) => owner[c.user_id]).forEach((c) => { webBy[key(c.name, c.surname)] = c; });
+    // Una fila por personaje: los de Blizzard (con lo que haya en la web) y los que solo están en la web
+    const all = [];
+    const seen = new Set();
+    (roster ? roster.members : []).forEach((m) => {
+      const k = key(m.name, m.surname); const w = webBy[k]; seen.add(k);
+      all.push({ name: m.name, surname: m.surname, level: m.level ?? (w && w.level), class: m.class || (w && w.class), race: m.race || (w && w.race),
+        rank: m.rank, inGuild: true, web: w || null, o: w ? owner[w.user_id] : null });
+    });
+    Object.entries(webBy).forEach(([k, w]) => {
+      if (seen.has(k)) return;
+      all.push({ name: w.name, surname: w.surname, level: w.level, class: w.class, race: w.race, rank: null, inGuild: false, web: w, o: owner[w.user_id] });
+    });
+    const inGame = all.filter((r) => r.inGuild);
+    const registered = inGame.filter((r) => r.web);
+    const base = roster ? inGame : all;
+    const maxed = base.filter((r) => (r.level || 0) >= MAX_LEVEL);
+    const leveling = base.filter((r) => (r.level || 0) < MAX_LEVEL);
+    const ilvls = maxed.map((r) => r.web && r.web.item_level).filter((x) => x > 0);
     const avgIlvl = ilvls.length ? Math.round(ilvls.reduce((a, b) => a + b, 0) / ilvls.length) : null;
-    const byClass = Object.keys(CLASSES).map((k) => ({ k, n: all.filter((c) => c.class === k).length })).filter((x) => x.n);
-    const roleMax = Object.keys(ROLES).map((r) => ({ r, n: maxed.filter((c) => c.role === r).length }));
-    const profs = [...new Set(all.flatMap((c) => c.professions || []))].sort((a, b) => a.localeCompare(b, 'es'));
-    const hasRace = all.some((c) => c.race);
+    const byClass = Object.keys(CLASSES).map((k) => ({ k, n: base.filter((r) => r.class === k).length })).filter((x) => x.n);
+    const roleMax = Object.keys(ROLES).map((r) => ({ r, n: maxed.filter((x) => x.web && x.web.role === r).length }));
+    const profs = [...new Set(all.flatMap((r) => (r.web && r.web.professions) || []))].sort((a, b) => a.localeCompare(b, 'es'));
+    const hasRace = !roster && all.some((r) => r.race);
     const opt = (v, l, cur) => `<option value="${esc(v)}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`;
+    const rankName = (n) => n == null ? '' : n === 0 ? 'Maestro' : 'Rango ' + n;
+    const plural = { tanque: ['tanque', 'tanques'], sanador: ['sanador', 'sanadores'], dps: ['DPS', 'DPS'] };
 
     $('#view').innerHTML = `
       <div class="panel">
-        <div class="panel-head"><h2>🏰 Hermandad</h2><span class="muted small">Todos los personajes de los miembros, principales y alts</span></div>
+        <div class="panel-head"><h2>🏰 ${esc((roster && roster.guild) || CFG.CLAN_NAME || 'Hermandad')}</h2>
+          <span class="muted small">${roster ? `Lista oficial de Blizzard · actualizada ${esc(new Date(roster.fetched_at).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }))}` : 'Personajes cargados en la web (Blizzard no respondió)'}</span></div>
         <div class="grid stats">
-          <div class="stat"><div class="value">${all.length}</div><div class="label">Personajes</div></div>
-          <div class="stat"><div class="value">${profiles.length}</div><div class="label">Jugadores</div></div>
+          ${roster ? `<div class="stat"><div class="value">${inGame.length}</div><div class="label">Miembros en el juego</div></div>
+          <div class="stat"><div class="value">${registered.length}</div><div class="label">Registrados en la web</div></div>`
+          : `<div class="stat"><div class="value">${all.length}</div><div class="label">Personajes</div></div>`}
           <div class="stat"><div class="value">${maxed.length}</div><div class="label">Nivel ${MAX_LEVEL}</div></div>
           <div class="stat"><div class="value">${leveling.length}</div><div class="label">Subiendo de nivel</div></div>
           <div class="stat"><div class="value">${avgIlvl ?? '—'}</div><div class="label">iLvl medio (nv ${MAX_LEVEL})</div></div>
         </div>
-        ${all.length ? `
+        ${base.length ? `
         <div class="gd-comp">
           <div class="gd-bar" role="img" aria-label="Personajes por clase: ${esc(byClass.map((x) => x.k + ' ' + x.n).join(', '))}">
             ${byClass.map((x) => `<span style="flex:${x.n};--cls:${classColor(x.k)}" title="${esc(x.k)}: ${x.n}"></span>`).join('')}</div>
           <div class="gd-chips">
-            ${byClass.map((x) => `<button type="button" class="gd-chip${guildF.cls === x.k ? ' on' : ''}" data-gd-cls="${esc(x.k)}" style="--cls:${classColor(x.k)}" aria-pressed="${guildF.cls === x.k}">
+            ${byClass.map((x) => `<button type="button" class="gd-chip" data-gd-cls="${esc(x.k)}" style="--cls:${classColor(x.k)}" aria-pressed="false">
               <i></i>${esc(x.k)} <b>${x.n}</b></button>`).join('')}
           </div>
-          <p class="muted small" style="margin:6px 0 0">En nivel ${MAX_LEVEL}: ${roleMax.map((x) => `${ROLES[x.r].icon} ${x.n} ${x.n === 1 ? { tanque: 'tanque', sanador: 'sanador', dps: 'DPS' }[x.r] : { tanque: 'tanques', sanador: 'sanadores', dps: 'DPS' }[x.r]}`).join(' · ')}</p>
+          <p class="muted small" style="margin:6px 0 0">Registrados en la web y en nivel ${MAX_LEVEL}: ${roleMax.map((x) => `${ROLES[x.r].icon} ${x.n} ${plural[x.r][x.n === 1 ? 0 : 1]}`).join(' · ')}</p>
         </div>` : ''}
       </div>
       <div class="panel">
         <div class="gd-filters">
           <input type="search" id="gdQ" placeholder="Buscar personaje, jugador o profesión…" value="${esc(guildF.q)}" aria-label="Buscar">
           <select id="gdCls" aria-label="Clase">${opt('', 'Todas las clases', guildF.cls)}${Object.keys(CLASSES).map((k) => opt(k, k, guildF.cls)).join('')}</select>
-          <select id="gdRole" aria-label="Rol">${opt('', 'Todos los roles', guildF.role)}${Object.entries(ROLES).map(([k, r]) => opt(k, r.icon + ' ' + r.label, guildF.role)).join('')}</select>
           <select id="gdLvl" aria-label="Nivel">${opt('', 'Todos los niveles', guildF.lvl)}${opt('max', 'Nivel ' + MAX_LEVEL, guildF.lvl)}${opt('up', 'Subiendo de nivel', guildF.lvl)}</select>
-          <select id="gdKind" aria-label="Tipo">${opt('', 'Principales y alts', guildF.kind)}${opt('main', 'Solo principales', guildF.kind)}${opt('alt', 'Solo alts', guildF.kind)}</select>
+          <select id="gdReg" aria-label="Registro en la web">${opt('', 'Registrados y sin registrar', guildF.reg)}${opt('web', 'Registrados en la web', guildF.reg)}${roster ? opt('noweb', 'Sin registrar en la web', guildF.reg) + opt('out', 'Solo en la web (fuera de la hermandad)', guildF.reg) : ''}</select>
+          <select id="gdRole" aria-label="Rol">${opt('', 'Todos los roles', guildF.role)}${Object.entries(ROLES).map(([k, r]) => opt(k, r.icon + ' ' + r.label, guildF.role)).join('')}</select>
           <select id="gdProf" aria-label="Profesión">${opt('', 'Todas las profesiones', guildF.prof)}${profs.map((p) => opt(p, p, guildF.prof)).join('')}</select>
         </div>
         <div id="gdList"></div>
+        <p class="muted small" style="margin:10px 0 0">Rol, iLvl y profesiones solo aparecen para quienes cargaron su personaje en “Mi perfil”.
+          ${roster ? 'La lista de miembros la entrega Blizzard; solo ven a quienes tienen el perfil público en Battle.net.' : ''}</p>
       </div>`;
 
     const draw = () => {
       const q = norm(guildF.q);
-      const rows = all.filter((c) => {
-        const o = owner[c.user_id];
-        if (guildF.cls && c.class !== guildF.cls) return false;
-        if (guildF.role && c.role !== guildF.role) return false;
-        if (guildF.lvl === 'max' && (c.level || 0) < MAX_LEVEL) return false;
-        if (guildF.lvl === 'up' && (c.level || 0) >= MAX_LEVEL) return false;
-        if (guildF.kind === 'main' && !c.is_main) return false;
-        if (guildF.kind === 'alt' && c.is_main) return false;
-        if (guildF.prof && !(c.professions || []).includes(guildF.prof)) return false;
-        if (q && !norm([fullName(c), o.display_name, c.class, c.spec, c.race, ...(c.professions || [])].join(' ')).includes(q)) return false;
+      const rows = all.filter((r) => {
+        const w = r.web;
+        if (guildF.cls && r.class !== guildF.cls) return false;
+        if (guildF.role && !(w && w.role === guildF.role)) return false;
+        if (guildF.lvl === 'max' && (r.level || 0) < MAX_LEVEL) return false;
+        if (guildF.lvl === 'up' && (r.level || 0) >= MAX_LEVEL) return false;
+        if (guildF.reg === 'web' && !w) return false;
+        if (guildF.reg === 'noweb' && (w || !r.inGuild)) return false;
+        if (guildF.reg === 'out' && r.inGuild) return false;
+        if (guildF.prof && !(w && (w.professions || []).includes(guildF.prof))) return false;
+        if (q && !norm([r.name, r.surname, r.o && r.o.display_name, r.class, w && w.spec, r.race, ...((w && w.professions) || [])].join(' ')).includes(q)) return false;
         return true;
       });
-      const val = (c, k) => {
+      const val = (r, k) => {
         switch (k) {
-          case 'name': return norm(fullName(c));
-          case 'player': return norm(owner[c.user_id].display_name);
-          case 'class': return norm(c.class) + norm(c.spec);
-          case 'ilvl': return c.item_level || 0;
-          default: return c.level || 0;
+          case 'name': return norm(r.name + ' ' + (r.surname || ''));
+          case 'player': return r.o ? norm(r.o.display_name) : '~';
+          case 'class': return norm(r.class);
+          case 'ilvl': return (r.web && r.web.item_level) || 0;
+          case 'rank': return r.rank == null ? 99 : r.rank;
+          default: return r.level || 0;
         }
       };
       rows.sort((a, b) => {
         const x = val(a, guildF.sort), y = val(b, guildF.sort);
-        return (x < y ? -1 : x > y ? 1 : 0) * guildF.dir || (b.item_level || 0) - (a.item_level || 0) || norm(fullName(a)).localeCompare(norm(fullName(b)));
+        return (x < y ? -1 : x > y ? 1 : 0) * guildF.dir || norm(a.name).localeCompare(norm(b.name));
       });
+      const shown = rows.slice(0, guildF.limit);
       const th = (k, label, cls = '') => `<th class="sortable ${cls}${guildF.sort === k ? ' sorted' : ''}" data-gd-sort="${k}">${label}${guildF.sort === k ? (guildF.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`;
       $('#gdList').innerHTML = !rows.length
-        ? `<p class="muted">${all.length ? 'Ningún personaje coincide con esos filtros.' : 'Todavía nadie agregó personajes. Cada jugador los agrega desde “Mi perfil”.'}</p>`
-        : `<p class="muted small" style="margin:0 0 8px">Mostrando ${rows.length} de ${all.length} personajes</p>
+        ? `<p class="muted">${all.length ? 'Ningún personaje coincide con esos filtros.' : 'Todavía no hay personajes.'}</p>`
+        : `<p class="muted small" style="margin:0 0 8px">Mostrando ${shown.length} de ${rows.length}${rows.length !== all.length ? ` (hay ${all.length} en total)` : ''}</p>
         <div class="table-wrap"><table class="guild-table">
-          <thead><tr>${th('name', 'Personaje')}${th('player', 'Jugador')}${th('class', 'Clase')}<th>Rol</th>${th('level', 'Nivel', 'num')}${th('ilvl', 'iLvl', 'num')}<th>Profesiones</th>${hasRace ? '<th>Raza</th>' : ''}</tr></thead>
-          <tbody>${rows.map((c) => { const o = owner[c.user_id]; const lv = c.level || 0; return `<tr>
-            <td><span class="cls" style="--cls:${classColor(c.class)}">${esc(fullName(c))}</span>${c.is_main ? ' <span class="gd-main" title="Personaje principal">★</span>' : ' <span class="muted small">alt</span>'}</td>
-            <td><a href="#/perfil/${esc(o.id)}">${esc(o.display_name)}</a></td>
-            <td>${esc(c.class)}${c.spec ? ` <span class="muted small">${esc(c.spec)}</span>` : ''}</td>
-            <td>${ROLES[c.role] ? `${ROLES[c.role].icon} ${ROLES[c.role].label}` : '—'}</td>
-            <td class="num">${lv >= MAX_LEVEL ? `<b class="gold">${lv}</b>` : `<span class="gd-lv" title="Le faltan ${MAX_LEVEL - lv} niveles">${lv}<i style="--p:${Math.round((100 * lv) / MAX_LEVEL)}%"></i></span>`}</td>
-            <td class="num">${c.item_level ? esc(c.item_level) : '<span class="muted">—</span>'}</td>
-            <td>${(c.professions || []).length ? esc(c.professions.join(', ')) : '<span class="muted">—</span>'}</td>
-            ${hasRace ? `<td>${c.race ? esc(c.race) : '<span class="muted">—</span>'}</td>` : ''}
+          <thead><tr>${th('name', 'Personaje')}${th('player', 'Jugador en la web')}${th('class', 'Clase')}<th>Rol</th>${th('level', 'Nivel', 'num')}${th('ilvl', 'iLvl', 'num')}<th>Profesiones</th>${hasRace ? '<th>Raza</th>' : ''}${roster ? th('rank', 'Rango') : ''}</tr></thead>
+          <tbody>${shown.map((r) => { const w = r.web; const lv = r.level || 0; return `<tr>
+            <td><span class="cls" style="--cls:${classColor(r.class)}">${esc(r.name + (r.surname ? ' ' + r.surname : ''))}</span>${w ? (w.is_main ? ' <span class="gd-main" title="Personaje principal">★</span>' : ' <span class="muted small">alt</span>') : ''}${roster && !r.inGuild ? ' <span class="gd-tag" title="Está en la web pero Blizzard no lo muestra en la hermandad">fuera</span>' : ''}</td>
+            <td>${r.o ? `<a href="#/perfil/${esc(r.o.id)}">${esc(r.o.display_name)}</a>` : '<span class="gd-tag off">sin registrar</span>'}</td>
+            <td>${esc(r.class || '—')}${w && w.spec ? ` <span class="muted small">${esc(w.spec)}</span>` : ''}</td>
+            <td>${w && ROLES[w.role] ? `${ROLES[w.role].icon} ${ROLES[w.role].label}` : ''}</td>
+            <td class="num">${!lv ? '—' : lv >= MAX_LEVEL ? `<b class="gold">${lv}</b>` : `<span class="gd-lv" title="Le faltan ${MAX_LEVEL - lv} niveles">${lv}<i style="--p:${Math.round((100 * lv) / MAX_LEVEL)}%"></i></span>`}</td>
+            <td class="num">${w && w.item_level ? esc(w.item_level) : w ? '<span class="muted">—</span>' : ''}</td>
+            <td>${w && (w.professions || []).length ? esc(w.professions.join(', ')) : w ? '<span class="muted">—</span>' : ''}</td>
+            ${hasRace ? `<td>${r.race ? esc(r.race) : '<span class="muted">—</span>'}</td>` : ''}
+            ${roster ? `<td>${r.rank == null ? '<span class="muted">—</span>' : esc(rankName(r.rank))}</td>` : ''}
           </tr>`; }).join('')}</tbody>
-        </table></div>`;
+        </table></div>
+        ${rows.length > shown.length ? `<div style="text-align:center;margin-top:12px"><button class="btn" id="gdMore">Mostrar ${Math.min(50, rows.length - shown.length)} más</button></div>` : ''}`;
       document.querySelectorAll('#gdList [data-gd-sort]').forEach((h) => h.addEventListener('click', () => {
         const k = h.dataset.gdSort;
-        if (guildF.sort === k) guildF.dir *= -1; else { guildF.sort = k; guildF.dir = ['name', 'player', 'class'].includes(k) ? 1 : -1; }
+        if (guildF.sort === k) guildF.dir *= -1; else { guildF.sort = k; guildF.dir = ['name', 'player', 'class', 'rank'].includes(k) ? 1 : -1; }
         draw();
       }));
+      const more = $('#gdMore'); if (more) more.addEventListener('click', () => { guildF.limit += 50; draw(); });
       document.querySelectorAll('[data-gd-cls]').forEach((b) => { const on = guildF.cls === b.dataset.gdCls; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     };
-    const bind = (id, key, ev = 'change') => { const el = $('#' + id); el.addEventListener(ev, () => { guildF[key] = el.value; draw(); }); };
-    bind('gdQ', 'q', 'input'); bind('gdCls', 'cls'); bind('gdRole', 'role'); bind('gdLvl', 'lvl'); bind('gdKind', 'kind'); bind('gdProf', 'prof');
+    const bind = (id, k, ev = 'change') => { const el = $('#' + id); el.addEventListener(ev, () => { guildF[k] = el.value; guildF.limit = 50; draw(); }); };
+    bind('gdQ', 'q', 'input'); bind('gdCls', 'cls'); bind('gdRole', 'role'); bind('gdLvl', 'lvl'); bind('gdReg', 'reg'); bind('gdProf', 'prof');
     document.querySelectorAll('[data-gd-cls]').forEach((b) => b.addEventListener('click', () => {
       guildF.cls = guildF.cls === b.dataset.gdCls ? '' : b.dataset.gdCls;
-      $('#gdCls').value = guildF.cls; draw();
+      $('#gdCls').value = guildF.cls; guildF.limit = 50; draw();
     }));
+    guildF.limit = 50;
     draw();
   }
 
