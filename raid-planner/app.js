@@ -5020,12 +5020,16 @@
     const profs = [...new Set(all.flatMap((r) => (r.web && r.web.professions) || []))].sort((a, b) => a.localeCompare(b, 'es'));
     const hasRace = !roster && all.some((r) => r.race);
     const opt = (v, l, cur) => `<option value="${esc(v)}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`;
-    const rankName = (n) => n == null ? '' : n === 0 ? 'Maestro' : 'Rango ' + n;
+    let rankNames = [];
+    try { rankNames = JSON.parse((S.settings && S.settings.guild_ranks) || '[]'); } catch { rankNames = []; }
+    const rankName = (n) => n == null ? '' : (rankNames[n] || (n === 0 ? 'Maestro' : 'Rango ' + n));
+    const isAdmin = S.me.role === 'admin';
     const plural = { tanque: ['tanque', 'tanques'], sanador: ['sanador', 'sanadores'], dps: ['DPS', 'DPS'] };
 
     $('#view').innerHTML = `
       <div class="panel">
         <div class="panel-head"><h2>🏰 ${esc((roster && roster.guild) || CFG.CLAN_NAME || 'Hermandad')}</h2>
+          ${roster && isAdmin ? '<button type="button" class="btn small" id="gdRanks">✏️ Nombres de rangos</button>' : ''}
           <span class="muted small">${roster ? `Lista oficial de Blizzard · actualizada ${esc(new Date(roster.fetched_at).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }))}` : 'Personajes cargados en la web (Blizzard no respondió)'}</span></div>
         <div class="grid stats">
           ${roster ? `<div class="stat"><div class="value">${inGame.length}</div><div class="label">Miembros en el juego</div></div>
@@ -5072,7 +5076,7 @@
         if (guildF.reg === 'noweb' && (w || !r.inGuild)) return false;
         if (guildF.reg === 'out' && r.inGuild) return false;
         if (guildF.prof && !(w && (w.professions || []).includes(guildF.prof))) return false;
-        if (q && !norm([r.name, r.surname, r.o && r.o.display_name, r.class, w && w.spec, r.race, ...((w && w.professions) || [])].join(' ')).includes(q)) return false;
+        if (q && !norm([r.name, r.surname, r.o && r.o.display_name, r.class, w && w.spec, r.race, rankName(r.rank), ...((w && w.professions) || [])].join(' ')).includes(q)) return false;
         return true;
       });
       const val = (r, k) => {
@@ -5123,6 +5127,30 @@
       guildF.cls = guildF.cls === b.dataset.gdCls ? '' : b.dataset.gdCls;
       $('#gdCls').value = guildF.cls; guildF.limit = 50; draw();
     }));
+    const rb = $('#gdRanks');
+    if (rb) rb.addEventListener('click', () => {
+      const counts = {};
+      inGame.forEach((r) => { if (r.rank != null) counts[r.rank] = (counts[r.rank] || 0) + 1; });
+      const top = Math.max(0, ...Object.keys(counts).map(Number));
+      const ids = Array.from({ length: top + 1 }, (_, i) => i);
+      openModal(`
+        <h2>✏️ Nombres de los rangos</h2>
+        <p class="muted small" style="margin-top:0">Blizzard solo dice el número de rango de cada miembro. Escribe cómo se llama cada uno en el juego
+          (el 0 es el maestro de la hermandad). Todos verán estos nombres.</p>
+        ${ids.map((i) => `<label>Rango ${i} <span class="muted small">· ${counts[i] || 0} miembro${counts[i] === 1 ? '' : 's'}${counts[i] ? ': ' + esc(inGame.filter((r) => r.rank === i).slice(0, 3).map((r) => r.name).join(', ')) + (counts[i] > 3 ? '…' : '') : ''}</span>
+          <input name="rank${i}" maxlength="30" value="${esc(rankNames[i] || '')}" placeholder="${i === 0 ? 'Maestro' : 'Rango ' + i}"></label>`).join('')}
+        <div class="modal-actions">
+          <button type="button" class="btn" data-action="close-modal">Cancelar</button>
+          <button type="submit" class="btn primary">Guardar</button>
+        </div>`, async (fd) => {
+        const names = ids.map((i) => String(fd.get('rank' + i) || '').trim().slice(0, 30));
+        while (names.length && !names[names.length - 1]) names.pop();
+        await api.saveSetting('guild_ranks', JSON.stringify(names));
+        await loadSettings();
+        toast('Nombres de rangos guardados', 'ok');
+        route();
+      });
+    });
     guildF.limit = 50;
     draw();
   }
