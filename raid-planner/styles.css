@@ -811,3 +811,22 @@ tr.bank-empty td { opacity: .55; }
     background: var(--bg-2); font-size: .78rem; text-transform: none; letter-spacing: 0; text-align: left; }
   table.t-cards.t-sort > thead th.sorted { border-color: var(--gold); color: var(--gold-2); }
 }
+
+/* ----- Hermandad (todos los personajes) ----- */
+.gd-comp { margin-top: 14px; }
+.gd-bar { display: flex; gap: 2px; height: 10px; border-radius: 99px; overflow: hidden; background: var(--bg-2); }
+.gd-bar span { background: var(--cls); min-width: 4px; }
+.gd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.gd-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--bg-2); color: var(--text); font: inherit; font-size: .85rem; cursor: pointer; }
+.gd-chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--cls); }
+.gd-chip b { color: var(--muted); font-weight: 600; }
+.gd-chip:hover { border-color: var(--cls); }
+.gd-chip.on { border-color: var(--cls); box-shadow: inset 0 0 0 1px var(--cls); }
+.gd-chip:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.gd-filters { display: grid; grid-template-columns: minmax(200px, 2fr) repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.gd-filters input, .gd-filters select { width: 100%; min-width: 0; }
+@media (max-width: 1000px) { .gd-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gd-filters input { grid-column: 1 / -1; } }
+.gd-main { color: var(--gold-2); }
+.gd-lv { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.gd-lv i { display: block; width: 42px; height: 4px; border-radius: 99px; background: linear-gradient(90deg, var(--gold) var(--p), var(--bg-2) var(--p)); border: 1px solid var(--border); }
