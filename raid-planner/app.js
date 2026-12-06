@@ -460,6 +460,8 @@
           ['Cairne', 'Pezuña', 60, 'Druida', 'Tauren'], ['Sylvana', 'Brisaveloz', 57, 'Cazador', 'No-muerto'], ['Rokhan', 'Lanza', 21, 'Pícaro', 'Trol']];
         const members = d.characters.map((c, i) => ({ name: c.name, surname: c.surname || null, level: c.level, class: c.class, race: c.race || 'Orco', rank: i === 0 ? 0 : 2 }))
           .concat(extra.map(([name, surname, level, cls, race]) => ({ name, surname, level, class: cls, race, rank: 4 })));
+        const mins = [5, 40, 90, 300, 1500, 4000, 9000, 25000, 2, 600, 60 * 24 * 20, 50, 3000];
+        members.forEach((m, i) => { m.last_login = i % 7 === 6 ? null : Date.now() - mins[i % mins.length] * 60000; });
         return { guild: CFG.CLAN_NAME || 'Hermandad', count: members.length, members, fetched_at: new Date().toISOString() };
       },
       async syncArmory() {
@@ -4987,10 +4989,19 @@
 
   // ---------- Hermandad: todos los personajes del clan (principales y alts) ----------
   const MAX_LEVEL = 60;
-  const guildF = { q: '', cls: '', role: '', lvl: '', reg: '', prof: '', sort: 'level', dir: -1, limit: 50 };
+  const guildF = { q: '', cls: '', role: '', lvl: '', reg: '', act: '', prof: '', sort: 'level', dir: -1, limit: 50 };
+  // "hace 5 min", "hace 3 h", "hace 2 días"…
+  const agoText = (ts) => {
+    const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
+    if (m < 60) return `hace ${m || 1} min`;
+    const h = Math.round(m / 60); if (h < 24) return `hace ${h} h`;
+    const d = Math.round(h / 24); if (d < 14) return `hace ${d} día${d === 1 ? '' : 's'}`;
+    const w = Math.round(d / 7); if (d < 60) return `hace ${w} semanas`;
+    return `hace ${Math.round(d / 30)} meses`;
+  };
 
   async function viewGuild() {
-    $('#view').innerHTML = '<div class="panel"><p class="muted">Cargando la hermandad…</p></div>';
+    $('#view').innerHTML = '<div class="panel"><p class="muted">Cargando la hermandad desde Blizzard… (puede tardar unos segundos)</p></div>';
     const [profiles, chars, roster] = await Promise.all([api.listProfiles(), api.listCharacters(), api.guildRoster().catch(() => null)]);
     const owner = Object.fromEntries(profiles.map((p) => [p.id, p]));
     const key = (n, sn) => norm(n) + '|' + norm(sn);
@@ -5002,15 +5013,20 @@
     (roster ? roster.members : []).forEach((m) => {
       const k = key(m.name, m.surname); const w = webBy[k]; seen.add(k);
       all.push({ name: m.name, surname: m.surname, level: m.level ?? (w && w.level), class: m.class || (w && w.class), race: m.race || (w && w.race),
-        rank: m.rank, inGuild: true, web: w || null, o: w ? owner[w.user_id] : null });
+        rank: m.rank, last: m.last_login || null, inGuild: true, web: w || null, o: w ? owner[w.user_id] : null });
     });
     Object.entries(webBy).forEach(([k, w]) => {
       if (seen.has(k)) return;
-      all.push({ name: w.name, surname: w.surname, level: w.level, class: w.class, race: w.race, rank: null, inGuild: false, web: w, o: owner[w.user_id] });
+      all.push({ name: w.name, surname: w.surname, level: w.level, class: w.class, race: w.race, rank: null, last: null, inGuild: false, web: w, o: owner[w.user_id] });
     });
     const inGame = all.filter((r) => r.inGuild);
     const registered = inGame.filter((r) => r.web);
     const base = roster ? inGame : all;
+    const HOUR = 3600000;
+    const since = (r) => (r.last ? Date.now() - r.last : Infinity);
+    const hasLast = all.some((r) => r.last);
+    const onlineNow = base.filter((r) => since(r) < HOUR).length;
+    const today = base.filter((r) => since(r) < 24 * HOUR).length;
     const maxed = base.filter((r) => (r.level || 0) >= MAX_LEVEL);
     const leveling = base.filter((r) => (r.level || 0) < MAX_LEVEL);
     const ilvls = maxed.map((r) => r.web && r.web.item_level).filter((x) => x > 0);
@@ -5035,6 +5051,8 @@
           ${roster ? `<div class="stat"><div class="value">${inGame.length}</div><div class="label">Miembros en el juego</div></div>
           <div class="stat"><div class="value">${registered.length}</div><div class="label">Registrados en la web</div></div>`
           : `<div class="stat"><div class="value">${all.length}</div><div class="label">Personajes</div></div>`}
+          ${hasLast ? `<div class="stat"><div class="value"><span class="gd-dot on" aria-hidden="true"></span> ${onlineNow}</div><div class="label">Conectados (última hora)</div></div>
+          <div class="stat"><div class="value">${today}</div><div class="label">Entraron hoy (24 h)</div></div>` : ''}
           <div class="stat"><div class="value">${maxed.length}</div><div class="label">Nivel ${MAX_LEVEL}</div></div>
           <div class="stat"><div class="value">${leveling.length}</div><div class="label">Subiendo de nivel</div></div>
           <div class="stat"><div class="value">${avgIlvl ?? '—'}</div><div class="label">iLvl medio (nv ${MAX_LEVEL})</div></div>
@@ -5056,11 +5074,12 @@
           <select id="gdCls" aria-label="Clase">${opt('', 'Todas las clases', guildF.cls)}${Object.keys(CLASSES).map((k) => opt(k, k, guildF.cls)).join('')}</select>
           <select id="gdLvl" aria-label="Nivel">${opt('', 'Todos los niveles', guildF.lvl)}${opt('max', 'Nivel ' + MAX_LEVEL, guildF.lvl)}${opt('up', 'Subiendo de nivel', guildF.lvl)}</select>
           <select id="gdReg" aria-label="Registro en la web">${opt('', 'Registrados y sin registrar', guildF.reg)}${opt('web', 'Registrados en la web', guildF.reg)}${roster ? opt('noweb', 'Sin registrar en la web', guildF.reg) + opt('out', 'Solo en la web (fuera de la hermandad)', guildF.reg) : ''}</select>
+          ${hasLast ? `<select id="gdAct" aria-label="Actividad">${opt('', 'Cualquier actividad', guildF.act)}${opt('1h', 'Conectados (última hora)', guildF.act)}${opt('24h', 'Entraron hoy', guildF.act)}${opt('7d', 'Esta semana', guildF.act)}${opt('14d', 'Inactivos (+14 días)', guildF.act)}</select>` : ''}
           <select id="gdRole" aria-label="Rol">${opt('', 'Todos los roles', guildF.role)}${Object.entries(ROLES).map(([k, r]) => opt(k, r.icon + ' ' + r.label, guildF.role)).join('')}</select>
           <select id="gdProf" aria-label="Profesión">${opt('', 'Todas las profesiones', guildF.prof)}${profs.map((p) => opt(p, p, guildF.prof)).join('')}</select>
         </div>
         <div id="gdList"></div>
-        <p class="muted small" style="margin:10px 0 0">Rol, iLvl y profesiones solo aparecen para quienes cargaron su personaje en “Mi perfil”.
+        <p class="muted small" style="margin:10px 0 0">${hasLast ? '“Última conexión” la informa Blizzard y puede ir algunas horas atrasada; el punto verde marca a quien entró en la última hora. ' : ''}Rol, iLvl y profesiones solo aparecen para quienes cargaron su personaje en “Mi perfil”.
           ${roster ? 'La lista de miembros la entrega Blizzard; solo ven a quienes tienen el perfil público en Battle.net.' : ''}</p>
       </div>`;
 
@@ -5076,6 +5095,10 @@
         if (guildF.reg === 'noweb' && (w || !r.inGuild)) return false;
         if (guildF.reg === 'out' && r.inGuild) return false;
         if (guildF.prof && !(w && (w.professions || []).includes(guildF.prof))) return false;
+        if (guildF.act === '1h' && !(since(r) < HOUR)) return false;
+        if (guildF.act === '24h' && !(since(r) < 24 * HOUR)) return false;
+        if (guildF.act === '7d' && !(since(r) < 7 * 24 * HOUR)) return false;
+        if (guildF.act === '14d' && !(r.last && since(r) > 14 * 24 * HOUR)) return false;
         if (q && !norm([r.name, r.surname, r.o && r.o.display_name, r.class, w && w.spec, r.race, rankName(r.rank), ...((w && w.professions) || [])].join(' ')).includes(q)) return false;
         return true;
       });
@@ -5086,6 +5109,7 @@
           case 'class': return norm(r.class);
           case 'ilvl': return (r.web && r.web.item_level) || 0;
           case 'rank': return r.rank == null ? 99 : r.rank;
+          case 'last': return r.last || 0;
           default: return r.level || 0;
         }
       };
@@ -5099,7 +5123,7 @@
         ? `<p class="muted">${all.length ? 'Ningún personaje coincide con esos filtros.' : 'Todavía no hay personajes.'}</p>`
         : `<p class="muted small" style="margin:0 0 8px">Mostrando ${shown.length} de ${rows.length}${rows.length !== all.length ? ` (hay ${all.length} en total)` : ''}</p>
         <div class="table-wrap"><table class="guild-table">
-          <thead><tr>${th('name', 'Personaje')}${th('player', 'Jugador en la web')}${th('class', 'Clase')}<th>Rol</th>${th('level', 'Nivel', 'num')}${th('ilvl', 'iLvl', 'num')}<th>Profesiones</th>${hasRace ? '<th>Raza</th>' : ''}${roster ? th('rank', 'Rango') : ''}</tr></thead>
+          <thead><tr>${th('name', 'Personaje')}${th('player', 'Jugador web')}${th('class', 'Clase')}<th>Rol</th>${th('level', 'Nivel', 'num')}${th('ilvl', 'iLvl', 'num')}<th>Profesiones</th>${hasRace ? '<th>Raza</th>' : ''}${roster ? th('rank', 'Rango') : ''}${hasLast ? th('last', 'Conexión') : ''}</tr></thead>
           <tbody>${shown.map((r) => { const w = r.web; const lv = r.level || 0; return `<tr>
             <td><span class="cls" style="--cls:${classColor(r.class)}">${esc(r.name + (r.surname ? ' ' + r.surname : ''))}</span>${w ? (w.is_main ? ' <span class="gd-main" title="Personaje principal">★</span>' : ' <span class="muted small">alt</span>') : ''}${roster && !r.inGuild ? ' <span class="gd-tag" title="Está en la web pero Blizzard no lo muestra en la hermandad">fuera</span>' : ''}</td>
             <td>${r.o ? `<a href="#/perfil/${esc(r.o.id)}">${esc(r.o.display_name)}</a>` : '<span class="gd-tag off">sin registrar</span>'}</td>
@@ -5110,6 +5134,7 @@
             <td>${w && (w.professions || []).length ? esc(w.professions.join(', ')) : w ? '<span class="muted">—</span>' : ''}</td>
             ${hasRace ? `<td>${r.race ? esc(r.race) : '<span class="muted">—</span>'}</td>` : ''}
             ${roster ? `<td>${r.rank == null ? '<span class="muted">—</span>' : esc(rankName(r.rank))}</td>` : ''}
+            ${hasLast ? `<td>${r.last ? `<span class="gd-last${since(r) < HOUR ? ' on' : since(r) > 14 * 24 * HOUR ? ' old' : ''}" title="${esc(new Date(r.last).toLocaleString('es'))}"><span class="gd-dot" aria-hidden="true"></span>${esc(agoText(r.last))}</span>` : r.inGuild ? '<span class="muted small" title="Perfil privado en Battle.net">privado</span>' : ''}</td>` : ''}
           </tr>`; }).join('')}</tbody>
         </table></div>
         ${rows.length > shown.length ? `<div style="text-align:center;margin-top:12px"><button class="btn" id="gdMore">Mostrar ${Math.min(50, rows.length - shown.length)} más</button></div>` : ''}`;
@@ -5122,7 +5147,7 @@
       document.querySelectorAll('[data-gd-cls]').forEach((b) => { const on = guildF.cls === b.dataset.gdCls; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     };
     const bind = (id, k, ev = 'change') => { const el = $('#' + id); el.addEventListener(ev, () => { guildF[k] = el.value; guildF.limit = 50; draw(); }); };
-    bind('gdQ', 'q', 'input'); bind('gdCls', 'cls'); bind('gdRole', 'role'); bind('gdLvl', 'lvl'); bind('gdReg', 'reg'); bind('gdProf', 'prof');
+    bind('gdQ', 'q', 'input'); bind('gdCls', 'cls'); bind('gdRole', 'role'); bind('gdLvl', 'lvl'); bind('gdReg', 'reg'); bind('gdProf', 'prof'); if ($('#gdAct')) bind('gdAct', 'act');
     document.querySelectorAll('[data-gd-cls]').forEach((b) => b.addEventListener('click', () => {
       guildF.cls = guildF.cls === b.dataset.gdCls ? '' : b.dataset.gdCls;
       $('#gdCls').value = guildF.cls; guildF.limit = 50; draw();

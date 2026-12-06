@@ -418,8 +418,22 @@ async function rest(path: string, init: RequestInit = {}) {
 const CLASS_IDS: Record<number, string> = { 1: "Guerrero", 2: "Paladín", 3: "Cazador", 4: "Pícaro", 5: "Sacerdote", 7: "Chamán", 8: "Mago", 9: "Brujo", 11: "Druida" };
 const RACE_IDS: Record<number, string> = { 1: "Humano", 2: "Orco", 3: "Enano", 4: "Elfo de la noche", 5: "No-muerto", 6: "Tauren", 7: "Gnomo", 8: "Trol" };
 let rosterCache: { at: number; data: unknown } | null = null;
+// Última conexión de cada miembro (viene en la ficha de cada personaje)
+async function addLastLogin(members: any[], region: string, token: string) {
+  const qs = `?namespace=profile-forever-${region}&locale=es_MX`;
+  const queue = members.filter((m) => m.name && m.surname);
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (queue.length) {
+      const m = queue.shift();
+      const slug = encodeURIComponent(`${m.name}-${m.surname}`.toLowerCase());
+      const p = await getJson(`https://${region}.api.blizzard.com/profile/wow/character/${slug}${qs}`, token).catch(() => ({ _status: 0 }));
+      m.last_login = p._status ? null : (p.last_login_timestamp ?? null);
+      if (!p._status && p.level) m.level = p.level;
+    }
+  }));
+}
 async function guildRoster(region: string, probe: boolean) {
-  if (!probe && rosterCache && Date.now() - rosterCache.at < 10 * 60 * 1000) return rosterCache.data;
+  if (!probe && rosterCache && Date.now() - rosterCache.at < 15 * 60 * 1000) return rosterCache.data;
   const chars: any[] = (await rest("characters?select=name,surname,guild&guild=not.is.null&surname=not.is.null&limit=500")) ?? [];
   if (!chars.length) return { error: "Ningún personaje vinculado al Armory tiene hermandad todavía." };
   const count: Record<string, number> = {};
@@ -450,8 +464,14 @@ async function guildRoster(region: string, probe: boolean) {
         rank: m.rank ?? null,
       };
     });
+    if (probe) {
+      const few = members.slice(0, 5);
+      await addLastLogin(few, region, token);
+      const s0 = few[0] ? await getJson(`https://${region}.api.blizzard.com/profile/wow/character/${encodeURIComponent(`${few[0].name}-${few[0].surname}`.toLowerCase())}${qs}`, token) : {};
+      return { guild: nm(r.guild) ?? guildName, count: members.length, members: few, profile_keys: Object.keys(s0), roster_path: u.pathname + u.search };
+    }
+    await addLastLogin(members, region, token);
     const data = { guild: nm(r.guild) ?? guildName, count: members.length, members, fetched_at: new Date().toISOString() };
-    if (probe) return { ...data, members: members.slice(0, 5), sample: (r.members ?? []).slice(0, 2), roster_path: u.pathname + u.search };
     rosterCache = { at: Date.now(), data };
     return data;
   }
