@@ -470,7 +470,12 @@
       },
       async lookupItem(id) {
         const known = { 19019: ['Trueno Furioso, espada bendita del Hijo del Viento', 'LEGENDARY', 'WEAPON'], 18814: ['Gargantilla del Señor del Fuego', 'EPIC', 'NECK'],
-          17076: ['Escudo de Bonereaver', 'EPIC', 'TWOHWEAPON'], 16800: ['Botas de Arcanista', 'EPIC', 'FEET'] }[id];
+          17076: ['Escudo de Bonereaver', 'EPIC', 'TWOHWEAPON'], 16800: ['Botas de Arcanista', 'EPIC', 'FEET'],
+          16914: ['Corona de Viento Abisal', 'EPIC', 'HEAD'], 16917: ['Manto de Viento Abisal', 'EPIC', 'SHOULDER'], 16916: ['Togas de Viento Abisal', 'EPIC', 'ROBE'],
+          16918: ['Ataduras de Viento Abisal', 'EPIC', 'WRIST'], 16913: ['Guantes de Viento Abisal', 'EPIC', 'HAND'], 16818: ['Cinturón de Viento Abisal', 'EPIC', 'WAIST'],
+          16915: ['Pantalones de Viento Abisal', 'EPIC', 'LEGS'], 16912: ['Botas de Viento Abisal', 'EPIC', 'FEET'], 17102: ['Capa de Bruma Velada', 'EPIC', 'CLOAK'],
+          19147: ['Anillo de Poder con Hechizos', 'EPIC', 'FINGER'], 19403: ['Sortija de Concentración Forzada', 'EPIC', 'FINGER'], 19379: ['Lágrima de Neltharion', 'EPIC', 'TRINKET'],
+          19339: ['Gema de Mente Rápida', 'EPIC', 'TRINKET'], 19356: ['Bastón de la Llama de las Sombras', 'EPIC', 'TWOHWEAPON'], 19130: ['Golpe Helado', 'EPIC', 'RANGED'] }[id];
         if (!known) throw new Error(`(demo) No conozco el ítem ${id}.`);
         return { id, name: known[0], quality: known[1], inventory_type: known[2], icon: null };
       },
@@ -3814,7 +3819,57 @@
     : `<span class="badge${n >= BIS_REQUIRED ? ' st-programada' : ''}">✏️ ${n}/${BIS_REQUIRED}</span>`);
 
   // ---------- Página de la lista BiS de un personaje ----------
-  const bisUI = { charId: null, source: 'wowtbc', spec: '', phase: '', list: null, error: '' };
+  const bisUI = { charId: null, source: 'wowtbc', spec: '', phase: '', list: null, error: '', ivImport: null };
+
+  // Saca los números de ítem (en orden y sin repetir) de lo que se copió de una guía.
+  // Sirve para links de Wowhead ("item=19019"), atributos data-wowhead y texto suelto.
+  function extractItemIds(html, text) {
+    const ids = [];
+    const add = (n) => { const id = parseInt(n, 10); if (id > 0 && id < 10000000 && !ids.includes(id)) ids.push(id); };
+    const re = /\bitems?(?:=|%3D|\/|:)(\d{2,7})/gi;
+    for (const src of [html || '', text || '']) { let m; while ((m = re.exec(src))) add(m[1]); if (ids.length) break; }
+    return ids;
+  }
+
+  // Vista previa de lo que se reconoció al pegar la guía de Icy Veins
+  function ivPreviewHtml(imp, bySlot, n, count) {
+    const filled = BIS_SLOTS.filter((x) => imp.slots[x.id]);
+    const li = (x) => {
+      const it = imp.slots[x.id];
+      if (it) return `<li><span class="muted">${esc(x.label)}:</span> ${lootItemLink({ item_id: it.id, item_name: it.name, item_quality: it.quality, item_icon: it.icon })}${bySlot[x.id] && bySlot[x.id].item_id !== it.id ? ' <span class="muted small">(ahora tienes otro)</span>' : ''}</li>`;
+      if (x.id === 'off' && imp.twoHand) return `<li class="muted">${esc(x.label)}: — vacía (arma de dos manos)</li>`;
+      return `<li class="muted">${esc(x.label)}: — no apareció en lo que pegaste</li>`;
+    };
+    return `<div class="iv-preview">
+      <p style="margin:0 0 6px">Encontré <b>${imp.found}</b> ítems y ubiqué <b>${filled.length}</b> en tus ranuras${imp.failed ? ` (${imp.failed} no se ${imp.failed === 1 ? 'pudo' : 'pudieron'} consultar)` : ''}. Revisa antes de guardar:</p>
+      <ul>${BIS_SLOTS.map(li).join('')}</ul>
+      <div class="btn-row">
+        <button class="btn small primary" data-action="iv-apply" ${n >= BIS_REQUIRED ? 'disabled' : ''}>⭐ Rellenar lo vacío</button>
+        ${count ? '<button class="btn small" data-action="iv-apply" data-all="1">🔄 Reemplazar todo</button>' : ''}
+        <button class="btn small" data-action="iv-cancel">Descartar</button>
+      </div></div>`;
+  }
+
+  // Reparte una lista de ítems (en el orden de la guía) entre las ranuras BiS.
+  // El primero que calza en cada ranura gana: las guías ponen el mejor arriba.
+  function assignBisSlots(infos) {
+    const out = {};
+    let twoHand = false;
+    const OFF_ONLY = ['WEAPONOFFHAND', 'SHIELD', 'HOLDABLE'];
+    for (const it of infos) {
+      const t = it && it.inventory_type;
+      if (!t) continue;
+      let slot = null;
+      if (t === 'TWOHWEAPON' || t === 'WEAPONMAINHAND') { if (!out.main) slot = 'main'; }
+      else if (t === 'WEAPON') { if (!out.main) slot = 'main'; else if (!out.off && !twoHand) slot = 'off'; }
+      else if (OFF_ONLY.includes(t)) { if (!out.off && !twoHand) slot = 'off'; }
+      else { const sl = BIS_SLOTS.find((x) => x.inv.includes(t) && !out[x.id]); slot = sl ? sl.id : null; }
+      if (!slot) continue;
+      out[slot] = it;
+      if (slot === 'main' && t === 'TWOHWEAPON') { twoHand = true; delete out.off; }
+    }
+    return { slots: out, twoHand };
+  }
 
   async function viewBisChar(charId) {
     const [chars, profiles, items, loot] = await Promise.all([api.listCharacters(), api.listProfiles(), api.listBis(charId), api.listLoot()]);
@@ -3823,7 +3878,7 @@
     const p = byId(profiles)[c.user_id];
     const owner = c.user_id === S.uid, admin = S.me.role === 'admin';
     const editable = admin || (owner && !c.bis_locked);
-    if (bisUI.charId !== charId) Object.assign(bisUI, { charId, source: bisSource(c), spec: bisSpecOf(c), phase: '', list: null, error: '' });
+    if (bisUI.charId !== charId) Object.assign(bisUI, { charId, source: bisSource(c), spec: bisSpecOf(c), phase: '', list: null, error: '', ivImport: null });
     const src = BIS_SOURCES[bisUI.source];
     if (editable && !src.manual && !bisUI.list && bisUI.spec && !bisUI.error) {
       try { bisUI.list = await (bisUI.source === 'wowhead' ? api.wowheadList(bisUI.spec) : api.wowtbcList(bisUI.spec)); } catch (e) { bisUI.error = errMsg(e); }
@@ -3841,7 +3896,7 @@
       const opts = phase && phase.slots[s.id] ? phase.slots[s.id] : [];
       return `<tr class="${cur ? '' : 'bis-empty'}${cur && got.has(cur.item_id) ? ' bis-got' : ''}">
         <td class="bis-slot">${esc(s.label)}${s.optional ? '<span class="muted small">opcional</span>' : ''}</td>
-        <td class="wrap">${cur ? `${lootItemLink(cur)}${got.has(cur.item_id) ? ' <span class="badge st-completada" title="Ya lo recibió según el historial de botín">✅ Obtenido</span>' : ''} <span class="badge src-${esc(cur.source)}" title="Elegido desde ${cur.source === 'wowtbc' ? 'wowtbc.gg' : 'Wowhead'}">${cur.source === 'wowtbc' ? 'wowtbc' : 'Wowhead'}</span>
+        <td class="wrap">${cur ? `${lootItemLink(cur)}${got.has(cur.item_id) ? ' <span class="badge st-completada" title="Ya lo recibió según el historial de botín">✅ Obtenido</span>' : ''} <span class="badge src-${esc(cur.source)}" title="Elegido desde ${cur.source === 'wowtbc' ? 'wowtbc.gg' : cur.source === 'icyveins' ? 'Icy Veins' : 'Wowhead'}">${cur.source === 'wowtbc' ? 'wowtbc' : cur.source === 'icyveins' ? 'Icy Veins' : 'Wowhead'}</span>
             ${cur.item_source ? `<div class="muted small">📍 ${esc(cur.item_source)}</div>` : ''}`
           : `<span class="muted">${s.optional ? '— (vacío si usas arma de dos manos)' : '— sin elegir —'}</span>`}</td>
         ${editable ? `<td class="bis-pick">
@@ -3890,17 +3945,21 @@
             <select id="bis-phase" ${phases.length ? '' : 'disabled'}>${phases.map((x) => `<option value="${esc(x.key)}" ${x.key === bisUI.phase ? 'selected' : ''}>${esc(phaseLabel(x.key))}</option>`).join('') || '<option>—</option>'}</select></div>`}
         </div>
         ${src.manual && bisUI.spec ? `<div class="iv-note">
-          <p style="margin:0 0 8px"><b>Icy Veins no deja que otras webs lean sus listas</b>, así que esta se arma a mano:</p>
+          <p style="margin:0 0 8px"><b>Icy Veins no deja que otras webs lean sus listas</b>, así que la traes tú copiando y pegando:</p>
           <ol>
             <li>Abre la guía: <a class="btn small primary" href="${esc(src.url(bisUI.spec))}" target="_blank" rel="noopener">🔗 Guía de ${esc(specLabel(c, 'icyveins', bisUI.spec))} en Icy Veins</a></li>
-            <li>Busca el ítem que recomiendan en <a href="https://www.wowhead.com/forever" target="_blank" rel="noopener">Wowhead</a> y copia su link.</li>
-            <li>Pégalo abajo, en la ranura que corresponde, y aprieta <b>Usar</b>.</li>
-          </ol></div>` : ''}
+            <li>Selecciona con el mouse la tabla de la fase que quieres (o toda la página con <kbd>Ctrl</kbd>+<kbd>A</kbd>) y cópiala con <kbd>Ctrl</kbd>+<kbd>C</kbd>.</li>
+            <li>Pégala en el recuadro de abajo con <kbd>Ctrl</kbd>+<kbd>V</kbd>: la web reconoce los ítems y te muestra en qué ranura va cada uno.</li>
+          </ol>
+          <textarea id="iv-paste" class="iv-paste" rows="2" placeholder="Pega aquí lo que copiaste de Icy Veins…" aria-label="Pegar la lista de Icy Veins"></textarea>
+          <p class="small" id="iv-msg" style="margin:6px 0 0"></p>
+          ${bisUI.ivImport ? ivPreviewHtml(bisUI.ivImport, bySlot, n, items.length) : ''}
+          <p class="muted small" style="margin:8px 0 0">¿Falta alguna pieza? Búscala en <a href="https://www.wowhead.com/forever" target="_blank" rel="noopener">Wowhead</a> y pega su link en la ranura, abajo.</p></div>` : ''}
         ${bisUI.error ? `<p class="form-error">⚠️ No se pudo cargar la lista de ${esc(src.label)}: ${esc(bisUI.error)} Prueba con la otra fuente o pega links de Wowhead.</p>` : ''}
         ${phase ? `<div class="btn-row" style="margin-top:10px">
           <button class="btn small primary" data-action="bis-fill" ${n >= BIS_REQUIRED ? 'disabled' : ''}>⭐ Rellenar lo vacío con los BiS de ${esc(src.label)}</button>
           ${items.length ? `<button class="btn small" data-action="bis-fill" data-all="1">🔄 Reemplazar todo con los BiS de ${esc(src.label)}</button>` : ''}</div>` : ''}
-        <p class="muted small" style="margin:8px 0 0">Elige de qué página sacas tu lista: <b>wowtbc.gg</b>, <b>Wowhead</b> o <b>Icy Veins</b> (esta última solo como guía de consulta). ${src.manual ? 'Con Icy Veins, pega en cada ranura el link de Wowhead del ítem que recomienda la guía.' : `En cada ranura elige de esa lista
+        <p class="muted small" style="margin:8px 0 0">Elige de qué página sacas tu lista: <b>wowtbc.gg</b>, <b>Wowhead</b> o <b>Icy Veins</b>. ${src.manual ? 'Con Icy Veins, copia la tabla de la guía y pégala en el recuadro de arriba.' : `En cada ranura elige de esa lista
           (⭐ = BiS; ${bisUI.source === 'wowhead' ? 'entre paréntesis, qué tan buena es la alternativa según Wowhead' : 'el número es cuánto rinde menos'}) o pega el link de un ítem de Wowhead.`}</p>
       </div>` : ''}
 
@@ -3921,6 +3980,36 @@
       viewBisChar(charId);
     });
     if ($('#bis-phase')) $('#bis-phase').addEventListener('change', (e) => { bisUI.phase = e.target.value; viewBisChar(charId); });
+    const ivBox = $('#iv-paste');
+    if (ivBox) ivBox.addEventListener('paste', async (e) => {
+      e.preventDefault();
+      const cd = e.clipboardData || window.clipboardData;
+      const html = cd ? cd.getData('text/html') : '';
+      const text = cd ? cd.getData('text/plain') : '';
+      const msg = $('#iv-msg');
+      const ids = extractItemIds(html, text).slice(0, 120);
+      if (!ids.length) {
+        msg.textContent = '⚠️ No encontré ítems en lo que pegaste. Selecciona la tabla con el mouse (no solo el texto de un nombre) y vuelve a copiar. Si no funciona, usa los links de Wowhead en cada ranura.';
+        return;
+      }
+      ivBox.disabled = true;
+      let done = 0, failed = 0;
+      const infos = new Array(ids.length);
+      const work = ids.map((id, i) => async () => {
+        try { infos[i] = await api.lookupItem(id); } catch (_) { infos[i] = null; failed++; }
+        done++; msg.textContent = `Buscando ítems… ${done}/${ids.length}`;
+      });
+      const queue = work.slice();
+      await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) await queue.shift()(); }));
+      const { slots, twoHand } = assignBisSlots(infos.filter(Boolean));
+      if (!Object.keys(slots).length) {
+        ivBox.disabled = false;
+        msg.textContent = `⚠️ Encontré ${ids.length} números de ítem, pero ninguno es equipo para las ranuras BiS.`;
+        return;
+      }
+      bisUI.ivImport = { slots, twoHand, found: ids.length, failed };
+      viewBisChar(charId);
+    });
     // Lo que usa el selector de ítems (con íconos) de cada ranura
     bisUI.pick = async (slot, it) => {
       try {
@@ -5761,9 +5850,39 @@
           if (el.dataset.src === bisUI.source) return;
           const chars = await api.listCharacters();
           const c = chars.find((x) => x.id === bisUI.charId);
-          Object.assign(bisUI, { source: el.dataset.src, list: null, error: '', phase: '' });
+          Object.assign(bisUI, { source: el.dataset.src, list: null, error: '', phase: '', ivImport: null });
           bisUI.spec = specDefault({ ...c, spec: specLabel(c, bisSource(c), bisSpecOf(c)) || c.spec }, bisUI.source);
           try { await api.setBisSpec(c.id, bisUI.spec, bisUI.source); } catch (_) { /* no es grave */ }
+          route();
+          break;
+        }
+        case 'iv-cancel':
+          bisUI.ivImport = null;
+          route();
+          break;
+        case 'iv-apply': {
+          const imp = bisUI.ivImport;
+          if (!imp) return;
+          const all = el.dataset.all === '1';
+          if (all && !(await askConfirm('Se cambiarán tus ranuras por lo que pegaste de Icy Veins. Las ranuras que no aparecieron quedan vacías.',
+            { title: '🔄 ¿Usar la lista de Icy Veins?', ok: 'Reemplazar' }))) return;
+          const chars = await api.listCharacters();
+          const c = chars.find((x) => x.id === bisUI.charId);
+          let items = await api.listBis(bisUI.charId);
+          el.disabled = true;
+          let n = 0;
+          for (const sl of BIS_SLOTS) {
+            const it = imp.slots[sl.id];
+            const has = items.some((x) => x.slot === sl.id);
+            if (!all && has) continue;
+            if (!it) { if (all && has) await api.deleteBisItem(c.id, sl.id); continue; }
+            await api.saveBisItem({ character_id: c.id, slot: sl.id, item_id: it.id, item_name: it.name, item_quality: it.quality || null,
+              item_icon: it.icon || null, source: 'icyveins', item_source: null });
+            n++;
+          }
+          bisUI.ivImport = null;
+          toast(n ? `Se ${all ? 'pusieron' : 'completaron'} ${n} ranuras con la lista de Icy Veins. Revísalas antes de confirmar.` : 'No había ranuras vacías que rellenar.', 'ok');
+          pendingRefresh = false;
           route();
           break;
         }

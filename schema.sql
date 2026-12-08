@@ -720,7 +720,7 @@ create table if not exists public.bis_items (
   item_id      int  not null,
   item_name    text not null,
   item_quality text,
-  source       text not null default 'wowhead' check (source in ('wowhead','wowtbc')),
+  source       text not null default 'wowhead' check (source in ('wowhead','wowtbc','icyveins')),
   item_source  text,                                   -- dónde se consigue (según wowtbc.gg)
   updated_at   timestamptz not null default now(),
   updated_by   uuid default auth.uid() references public.profiles(id) on delete set null,
