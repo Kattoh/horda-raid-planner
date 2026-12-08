@@ -3777,11 +3777,25 @@
     'Brujo': [['Aflicción', 'warlock/affliction/bis-gear'], ['Demonología', 'warlock/demonology/bis-gear'], ['Destrucción', 'warlock/destruction/bis-gear']],
     'Druida': [['Equilibrio', 'druid/balance/bis-gear'], ['Feral (tanque)', 'druid/feral/bis-gear-tank'], ['Feral (DPS)', 'druid/feral/bis-gear-dps'], ['Restauración', 'druid/restoration/bis-gear']],
   };
+  // Guías de WoW Forever en Icy Veins (icy-veins.com/wow-forever/<ruta>-pve-gear-best-in-slot).
+  // Icy Veins no deja que otras webs lean sus listas: solo se enlaza la guía.
+  const ICYVEINS_SPECS = {
+    'Guerrero': [['Armas', 'arms-warrior-melee-dps'], ['Furia', 'fury-warrior-melee-dps'], ['Protección', 'protection-warrior-tank']],
+    'Paladín': [['Sagrado', 'holy-paladin-healer'], ['Protección', 'protection-paladin-tank'], ['Reprensión', 'retribution-paladin-melee-dps']],
+    'Cazador': [['Bestias', 'beast-mastery-hunter-ranged-dps'], ['Puntería', 'marksmanship-hunter-ranged-dps'], ['Supervivencia', 'survival-hunter-melee-dps']],
+    'Pícaro': [['Asesinato', 'assassination-rogue-melee-dps'], ['Combate', 'combat-rogue-melee-dps'], ['Sutileza', 'subtlety-rogue-melee-dps']],
+    'Sacerdote': [['Disciplina', 'discipline-priest-healer'], ['Sagrado', 'holy-priest-healer'], ['Sombra', 'shadow-priest-ranged-dps']],
+    'Chamán': [['Elemental', 'elemental-shaman-ranged-dps'], ['Mejora', 'enhancement-shaman-melee-dps'], ['Restauración', 'restoration-shaman-healer']],
+    'Mago': [['Arcano', 'arcane-mage-ranged-dps'], ['Fuego', 'fire-mage-ranged-dps'], ['Escarcha', 'frost-mage-ranged-dps']],
+    'Brujo': [['Aflicción', 'affliction-warlock-ranged-dps'], ['Demonología', 'demonology-warlock-ranged-dps'], ['Destrucción', 'destruction-warlock-ranged-dps']],
+    'Druida': [['Equilibrio', 'balance-druid-ranged-dps'], ['Feral (tanque y DPS)', 'feral-druid-melee-dps-and-tank'], ['Restauración', 'restoration-druid-healer']],
+  };
   const BIS_SOURCES = {
     wowtbc: { label: 'wowtbc.gg', specs: WOWTBC_SPECS, url: (s) => `https://wowtbc.gg/warcraftforever/bis-list/${s}/` },
     wowhead: { label: 'Wowhead', specs: WOWHEAD_SPECS, url: (s) => `https://www.wowhead.com/forever/guide/classes/${s}` },
+    icyveins: { label: 'Icy Veins', specs: ICYVEINS_SPECS, url: (s) => `https://www.icy-veins.com/wow-forever/${s}-pve-gear-best-in-slot`, manual: true },
   };
-  const bisSource = (c) => (c.bis_source === 'wowhead' ? 'wowhead' : 'wowtbc');
+  const bisSource = (c) => (BIS_SOURCES[c.bis_source] ? c.bis_source : 'wowtbc');
   const specDefault = (c, src) => {
     const list = BIS_SOURCES[src].specs[c.class] || [];
     return (list.find(([l]) => l === c.spec) || list[0] || [])[1] || '';
@@ -3811,7 +3825,7 @@
     const editable = admin || (owner && !c.bis_locked);
     if (bisUI.charId !== charId) Object.assign(bisUI, { charId, source: bisSource(c), spec: bisSpecOf(c), phase: '', list: null, error: '' });
     const src = BIS_SOURCES[bisUI.source];
-    if (editable && !bisUI.list && bisUI.spec && !bisUI.error) {
+    if (editable && !src.manual && !bisUI.list && bisUI.spec && !bisUI.error) {
       try { bisUI.list = await (bisUI.source === 'wowhead' ? api.wowheadList(bisUI.spec) : api.wowtbcList(bisUI.spec)); } catch (e) { bisUI.error = errMsg(e); }
     }
     const phases = (bisUI.list && bisUI.list.phases) || [];
@@ -3872,15 +3886,22 @@
         <div class="form-grid">
           <div class="field"><label for="bis-spec">Especialización (${esc(src.label)})</label>
             <select id="bis-spec">${(src.specs[c.class] || []).map(([l, s]) => `<option value="${s}" ${s === bisUI.spec ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
-          <div class="field"><label for="bis-phase">Fase</label>
-            <select id="bis-phase" ${phases.length ? '' : 'disabled'}>${phases.map((x) => `<option value="${esc(x.key)}" ${x.key === bisUI.phase ? 'selected' : ''}>${esc(phaseLabel(x.key))}</option>`).join('') || '<option>—</option>'}</select></div>
+          ${src.manual ? '' : `<div class="field"><label for="bis-phase">Fase</label>
+            <select id="bis-phase" ${phases.length ? '' : 'disabled'}>${phases.map((x) => `<option value="${esc(x.key)}" ${x.key === bisUI.phase ? 'selected' : ''}>${esc(phaseLabel(x.key))}</option>`).join('') || '<option>—</option>'}</select></div>`}
         </div>
+        ${src.manual && bisUI.spec ? `<div class="iv-note">
+          <p style="margin:0 0 8px"><b>Icy Veins no deja que otras webs lean sus listas</b>, así que esta se arma a mano:</p>
+          <ol>
+            <li>Abre la guía: <a class="btn small primary" href="${esc(src.url(bisUI.spec))}" target="_blank" rel="noopener">🔗 Guía de ${esc(specLabel(c, 'icyveins', bisUI.spec))} en Icy Veins</a></li>
+            <li>Busca el ítem que recomiendan en <a href="https://www.wowhead.com/forever" target="_blank" rel="noopener">Wowhead</a> y copia su link.</li>
+            <li>Pégalo abajo, en la ranura que corresponde, y aprieta <b>Usar</b>.</li>
+          </ol></div>` : ''}
         ${bisUI.error ? `<p class="form-error">⚠️ No se pudo cargar la lista de ${esc(src.label)}: ${esc(bisUI.error)} Prueba con la otra fuente o pega links de Wowhead.</p>` : ''}
         ${phase ? `<div class="btn-row" style="margin-top:10px">
           <button class="btn small primary" data-action="bis-fill" ${n >= BIS_REQUIRED ? 'disabled' : ''}>⭐ Rellenar lo vacío con los BiS de ${esc(src.label)}</button>
           ${items.length ? `<button class="btn small" data-action="bis-fill" data-all="1">🔄 Reemplazar todo con los BiS de ${esc(src.label)}</button>` : ''}</div>` : ''}
-        <p class="muted small" style="margin:8px 0 0">Elige de qué página sacas tu lista: <b>wowtbc.gg</b> o <b>Wowhead</b>. En cada ranura elige de esa lista
-          (⭐ = BiS; ${bisUI.source === 'wowhead' ? 'entre paréntesis, qué tan buena es la alternativa según Wowhead' : 'el número es cuánto rinde menos'}) o pega el link de un ítem de Wowhead.</p>
+        <p class="muted small" style="margin:8px 0 0">Elige de qué página sacas tu lista: <b>wowtbc.gg</b>, <b>Wowhead</b> o <b>Icy Veins</b> (esta última solo como guía de consulta). ${src.manual ? 'Con Icy Veins, pega en cada ranura el link de Wowhead del ítem que recomienda la guía.' : `En cada ranura elige de esa lista
+          (⭐ = BiS; ${bisUI.source === 'wowhead' ? 'entre paréntesis, qué tan buena es la alternativa según Wowhead' : 'el número es cuánto rinde menos'}) o pega el link de un ítem de Wowhead.`}</p>
       </div>` : ''}
 
       <div class="panel">
@@ -3899,7 +3920,7 @@
       try { await api.setBisSpec(c.id, bisUI.spec, bisUI.source); } catch (_) { /* no es grave */ }
       viewBisChar(charId);
     });
-    $('#bis-phase').addEventListener('change', (e) => { bisUI.phase = e.target.value; viewBisChar(charId); });
+    if ($('#bis-phase')) $('#bis-phase').addEventListener('change', (e) => { bisUI.phase = e.target.value; viewBisChar(charId); });
     // Lo que usa el selector de ítems (con íconos) de cada ranura
     bisUI.pick = async (slot, it) => {
       try {

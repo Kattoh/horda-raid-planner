@@ -571,6 +571,10 @@ label.av-cell:has(input:checked)::after { content: '✓'; }
 .bis-wh input { flex: 1; min-width: 0; padding: 4px 8px; font-size: .85rem; }
 .badge.src-wowtbc { color: #9be29b; border-color: #2f5a2f; }
 .badge.src-wowhead { color: #ffb36b; border-color: #6b4425; }
+.badge.src-icyveins { color: #8fd3ff; border-color: #2b5470; }
+.iv-note { margin-top: 12px; padding: 12px 14px; border: 1px solid #2b5470; border-left: 3px solid #8fd3ff; border-radius: 8px; background: rgba(143, 211, 255, .06); }
+.iv-note ol { margin: 0; padding-left: 20px; }
+.iv-note li { margin: 4px 0; }
 .bis-bar { width: 90px; height: 8px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--border); overflow: hidden; }
 .bis-bar div { height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-2)); }
 #bis-core { width: auto; padding: 4px 8px; font-size: .85rem; }

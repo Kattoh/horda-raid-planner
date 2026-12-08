@@ -756,9 +756,9 @@ alter table public.loot      add column if not exists item_icon text;
 --  'wowtbc' = wowtbc.gg   ·   'wowhead' = guías de WoW: Forever en Wowhead
 -- =====================================================================
 alter table public.characters add column if not exists bis_source text not null default 'wowtbc';
-do $$ begin
-  alter table public.characters add constraint characters_bis_source_check check (bis_source in ('wowtbc','wowhead'));
-exception when duplicate_object then null; end $$;
+-- 'icyveins' = guías de WoW Forever en Icy Veins (solo enlace; 2026-12-08)
+alter table public.characters drop constraint if exists characters_bis_source_check;
+alter table public.characters add constraint characters_bis_source_check check (bis_source in ('wowtbc','wowhead','icyveins'));
 -- =====================================================================
 --  Jefes derrotados en cada raid (2026-12-03)
 --  instance = id de la raid de Forever ('tumulo', 'hyjal', 'ony').
